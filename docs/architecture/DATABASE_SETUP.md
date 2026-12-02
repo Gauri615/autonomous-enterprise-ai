@@ -98,11 +98,11 @@ SELECT CURRENT_USER();
 SHOW TABLES;
 ```
 
-The read-only queries above can be used to recheck server/database selection and table state. An empty table list was reported on 2026-11-17; the current result is unknown. The V1 migration file now exists but was not applied in this task, so do not infer current schema contents from the historical check.
+The read-only queries above can be used to recheck server/database selection and table state. An empty table list was reported on 2026-11-17; the current result is unknown. V1–V4 migration files exist but none has been applied in this task, so do not infer current schema contents from the historical check.
 
 ## 5. Planned Database Entities
 
-The following inventory is the canonical logical model in [DATABASE_MODEL_RECONCILIATION.md](./DATABASE_MODEL_RECONCILIATION.md). Most of these entities are not implemented as persistence; only the four first-slice tables described in Section 8 have entity/repository code and a migration file.
+The following inventory is the canonical logical model in [DATABASE_MODEL_RECONCILIATION.md](./DATABASE_MODEL_RECONCILIATION.md). Identity, tenant RBAC, support request/message, and knowledge entities have application persistence code and unapplied migration files; later entity groups remain logical design.
 
 | Logical group | Canonical entities and scope |
 |---|---|
@@ -127,17 +127,17 @@ Refer to [DATABASE_ER_DIAGRAM.md](./DATABASE_ER_DIAGRAM.md) for the logical enti
 - Global `AgentDefinition` and `ToolDefinition` catalogs are separate from tenant `OrganizationAgentConfig` and `OrganizationToolPolicy`; their recommended lifecycle and implementation status are described in the canonical model.
 - Human approval, simulated execution, and audit records must retain their required linkage and attribution.
 
-The first persistence slice has entity/repository code and a versioned migration file defining only `Organization`, `IdentityPrincipal`, `ExternalIdentity`, and `OrganizationMembership`; V1 was not applied in this task. No table definitions, indexes, or constraints are verified as present in MariaDB.
+Identity, tenant RBAC, support request/message, and knowledge entity/repository code are present with migration files V1–V4. None has been applied in this task. No table definitions, indexes, or constraints are verified as present in MariaDB.
 
 ## 7. Naming Conventions
 
 The ER document uses PascalCase logical entity names (for example, `KnowledgeDocument`) and lowercase `snake_case` attribute names (for example, `organization_id` and `created_at`). Foreign-key attribute names generally use the referenced identifier with an `_id` suffix.
 
-The first-slice physical names and representations are selected in the reconciliation and migration strategy documents and encoded in V1; other entities remain subject to the canonical model and later physical design. No database-level behavior has been verified by applying the migration.
+Identity physical names and representations are encoded in V1; RBAC and support request/message names are encoded in V2 and V3. These migration files remain unapplied and no database-level behavior has been verified.
 
 ## 8. Migration Strategy
 
-Flyway is selected as an explicitly invoked Maven plugin, with its Flyway/MariaDB modules isolated under the plugin and absent from the application runtime dependencies. The configured migration location is `backend/enterprise-api/src/main/resources/db/migration`; the committed V1 file creates only `organizations`, `identity_principals`, `external_identities`, and `organization_memberships`. V1 has not been applied, and no tables, constraints, or MariaDB runtime behavior are claimed as verified. Hibernate schema creation and updates remain disabled (`spring.jpa.hibernate.ddl-auto: none`). See [DATABASE_MIGRATION_STRATEGY.md](./DATABASE_MIGRATION_STRATEGY.md) for the plugin configuration, implemented test scope, and remaining verification gates.
+Flyway is selected as an explicitly invoked Maven plugin, with its Flyway/MariaDB modules isolated under the plugin and absent from the application runtime dependencies. The configured migration location is `backend/enterprise-api/src/main/resources/db/migration`; V1 defines identity, V2 defines tenant RBAC, and the proposed V3 defines support requests/messages. None has been applied, and no tables, constraints, or MariaDB runtime behavior are claimed as verified. Hibernate schema creation and updates remain disabled (`spring.jpa.hibernate.ddl-auto: none`). See [DATABASE_MIGRATION_STRATEGY.md](./DATABASE_MIGRATION_STRATEGY.md) for the plugin configuration, migration details, and remaining verification gates.
 
 The runtime account was previously reported as DML-only (`SELECT`, `INSERT`, `UPDATE`, and `DELETE`) on the application database, without DDL or grant-option privileges; those grants were not re-verified in this task. Future schema creation or changes must be performed separately through an approved, versioned migration/DDL process using a distinct, appropriately scoped migration identity; do not expand the runtime account's privileges to make migrations run. The planned schema must use MariaDB-compatible DDL and preserve the logical relationships, tenant constraints, and audit requirements. Migration application and recovery should be tested against MariaDB 10.11.16 before use. phpMyAdmin is the previously reported management interface; manual changes are not a substitute for an approved, versioned migration process.
 
@@ -161,9 +161,9 @@ Before any real organizational data or shared deployment is considered, define a
 
 ## 11. Vector Retrieval Decision Status
 
-**Selected:** MariaDB 10.11.16 is the relational database target. The current XAMPP server version and current database contents were not verified in this task. No vector retrieval technology is implemented or selected.
+**Selected:** MariaDB 10.11.16 is the relational database target. The current XAMPP server version and current database contents were not verified in this task. The backend now provides bounded relational phrase matching as an initial, replaceable retrieval implementation; no vector technology or embedding provider is implemented.
 
-**Future decision:** Knowledge Agent retrieval technology remains **unresolved**. MariaDB is not selected as a pgvector-compatible vector store, and no vector-search replacement is approved.
+**Future decision:** Long-term Knowledge Agent retrieval technology remains **unresolved**. The initial phrase-matching API does not select MariaDB as a vector store or approve a vector-search replacement.
 
 ADR-0008 compares the following options without selecting one:
 

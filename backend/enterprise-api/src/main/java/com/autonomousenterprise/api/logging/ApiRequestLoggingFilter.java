@@ -1,6 +1,7 @@
 package com.autonomousenterprise.api.logging;
 
 import com.autonomousenterprise.api.correlation.CorrelationIdFilter;
+import com.autonomousenterprise.api.util.ApiPathMatcher;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,7 +22,6 @@ import org.springframework.web.servlet.HandlerMapping;
 public class ApiRequestLoggingFilter extends OncePerRequestFilter {
 
 	private static final Logger logger = LoggerFactory.getLogger(ApiRequestLoggingFilter.class);
-	private static final String API_PATH = "/api";
 	private static final String FALLBACK_ROUTE = "/api/**";
 	private static final String EVENT_NAME = "api_request_completed";
 
@@ -29,7 +29,7 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
 	protected void doFilterInternal(
 			HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
-		if (!isApiRequest(request)) {
+		if (!ApiPathMatcher.isApiRequest(request)) {
 			filterChain.doFilter(request, response);
 			return;
 		}
@@ -51,12 +51,6 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
 			}
 			logCompletion(request, responseStatus, durationMs);
 		}
-	}
-
-	private boolean isApiRequest(HttpServletRequest request) {
-		String contextPath = request.getContextPath();
-		String requestPath = request.getRequestURI().substring(contextPath.length());
-		return requestPath.equals(API_PATH) || requestPath.startsWith(API_PATH + "/");
 	}
 
 	private void logCompletion(HttpServletRequest request, int status, long durationMs) {

@@ -6,22 +6,22 @@
 |---|---|
 | Document | API Contracts |
 | Project | Autonomous Enterprise AI System |
-| Version | 1.0 |
+| Version | 1.1 |
 | Status | Draft |
-| Date | 2026-11-13 |
+| Date | 2026-12-02 |
 | Authority | Approved PRD, SRS, Use Cases, Threat Model, System Architecture, Sequence Diagrams, and Database ER Diagram |
 
-This document defines proposed logical contracts for review and implementation planning. It does not create, expose, or claim implementation of actual endpoints.
+This document combines the approved logical contract with a partial implementation record. Sections may describe planned behavior; the implementation inventory in Section 32 is the source of truth for the Milestone 11 endpoints verified against the current Spring controllers and DTOs. It does not imply that migrations have been applied or that the system has been runtime-verified.
 
 ## 2. API Design Objectives
 
-- Give the React + TypeScript frontend one authoritative public business API: Java 21+ / Spring Boot.
+- Give the React + TypeScript frontend one authoritative public business API: Java 25 / Spring Boot.
 - Keep Python FastAPI and LangGraph behind a private, bounded service-to-service contract.
 - Make request, error, status, authorization, approval, and audit semantics consistent and testable.
 - Bind all protected operations to trusted server-resolved identity, organization, and membership context.
 - Distinguish model recommendations from backend policy decisions, human decisions, and confirmed simulated results.
 - Support the approved MVP with internal `SupportRequest` records and allow-listed simulated actions only.
-- Avoid choosing an unresolved authentication mechanism, LLM provider, endpoint wire convention, or deployment topology without an explicit decision.
+- Browser authentication is implemented as optional provider-agnostic OIDC with a server-side session; provider deployment, LLM provider, and production service topology remain open.
 
 ## 3. API Architecture and Responsibilities
 
@@ -31,8 +31,8 @@ This document defines proposed logical contracts for review and implementation p
 | Spring Boot API | Authoritative identity context, tenant scope, deterministic authorization, request state, validation, policy evaluation, approvals, simulated execution, persistence, and audit decisions. | Treat AI output as authorization or report unconfirmed success. |
 | Spring Boot -> FastAPI | Internal, bounded AI request with minimum necessary trusted context, eligible knowledge, correlation, and deadline. Validate all response data. | Delegate business state or execution authorization. |
 | FastAPI -> LangGraph | Run only configured request-scoped workflow steps. | Grant access, approve actions, or call tools. |
-| LangGraph -> model provider | Provider-isolated generation using task-relevant, permission-eligible data. Provider remains undecided. | Send secrets or unauthorized knowledge; use model output as policy. |
-| Spring Boot -> MariaDB / retrieval component | Persist organization-scoped relational entities and metadata; coordinate permission-filtered retrieval and referentially consistent workflow state. Retrieval technology is undecided. | Trust an identifier, relevance score, or client organization claim as authorization. |
+| LangGraph -> model provider | Provider-isolated generation using task-relevant, permission-eligible data. An optional OpenAI adapter is available but disabled by default. | Send secrets or unauthorized knowledge; use model output as policy. |
+| Spring Boot -> MariaDB / retrieval component | Persist organization-scoped relational entities and metadata; apply permission-filtered relational phrase retrieval and coordinate referentially consistent workflow state. Long-term semantic/vector retrieval remains undecided. | Trust an identifier, relevance score, or client organization claim as authorization. |
 
 “Policy service”, approval module, audit module, knowledge access, and tool catalog are logical Spring Boot modules, not new microservices.
 Only Spring Boot may invoke a tool adapter. FastAPI and LangGraph have no tool-execution endpoint or direct execution path.
@@ -58,33 +58,32 @@ The following are proposed logical bases, not selected deployment hostnames:
 | Audience | Base path | Exposure |
 |---|---|---|
 | React client | `/api/v1` | Public business API served by Spring Boot. |
-| FastAPI AI service | `/internal/v1` | Private service-to-service path accessible only to Spring Boot through deployment controls still to be decided. Never expose through the browser API gateway. |
+| FastAPI AI service | `/internal/v1` | Internal service path protected by a configured bearer token and called only by the Spring Boot client. Optional TLS and private-network container packaging exist; production network policy, certificate issuance/rotation, and token rotation remain operator responsibilities. Never expose through the browser API gateway. |
 
 Version in the path is the public contract major version. Additive optional response fields may be introduced compatibly; removing/renaming fields or changing semantics requires a version decision. The exact hostname, TLS termination, gateway, and internal network boundary are unresolved.
 
 ## 6. Authentication Contract
 
-The authentication and authorization mechanisms described in this contract are proposed and are not implemented by the current Spring Boot foundation. Protected endpoints must not be exposed before a verified OIDC or approved session mechanism and trusted server-side identity-context resolution are implemented.
+The backend implements optional provider-agnostic OIDC authorization-code login through Spring Security OAuth2 Client. OIDC is disabled until configured with an issuer, client ID, and client secret. Authentication uses a server-side HTTP session; the browser receives an HttpOnly session cookie, not an API access-token response. See [Authentication and Identity Architecture](../architecture/AUTHENTICATION_AND_IDENTITY.md) for configuration and implementation boundaries.
 
-The SRS does not select a login protocol, identity provider, password flow, OAuth/OIDC profile, JWT issuer, cookie/session approach, or token lifecycle. Therefore:
-
-- The login endpoint below is an abstract adapter contract for controlled demo identities; its `authentication` object is mechanism-specific and must be fixed in an architecture decision before implementation.
-- Do not infer password authentication from the endpoint or sample. Never persist or log plaintext passwords or credentials.
-- JWT-based authentication is an initial direction only, subject to the documented decision. If bearer JWT is selected, the API validates issuer/signature, expiry, and required claims; values are not trusted from request body fields.
-- The authentication mechanism returns/establishes whatever client credential/session form is eventually approved. This document deliberately does not prescribe a token JSON response or cookie name.
-- Every protected request resolves the verified external identity, global `IdentityPrincipal`, organization, and `OrganizationMembership` on the server. Missing or invalid identity, principal, organization, membership, or authorization fails closed.
-- Exact OIDC issuer and opaque, case-sensitive subject matching is required. Identity must not be inferred from email or request fields.
-- Platform permissions and organization permissions are separate. A membership or role in one organization grants no authority in another organization.
-- The logout contract invalidates the current mechanism's client session/credential only to the extent that the selected mechanism supports invalidation; exact lifecycle is open.
+- Login starts at `/oauth2/authorization/enterprise-oidc` and returns through `/login/oauth2/code/enterprise-oidc`. The configured provider must support standard OIDC discovery and registered redirect URI.
+- Spring Security validates the OIDC response. The application resolves the exact issuer and case-sensitive `sub` against `ExternalIdentity`; email is never an identity key.
+- A first login may provision a global `IdentityPrincipal` and its `ExternalIdentity` transactionally. A disabled principal or unlinked identity is rejected. Login does not create an organization membership, assign roles, or choose an organization.
+- `GET /api/v1/auth/session` reports the authenticated global `identityPrincipalId` only. Authentication is not tenant authorization. `GET /api/v1/auth/organization-context/options` lists eligible memberships; `PUT /api/v1/auth/organization-context` selects by membership ID only after server-side ownership and lifecycle checks. The selected membership is stored in the server-side session and revalidated when used. No client-supplied organization ID, header, claim, or membership ID is accepted as authorization by itself.
+- Organization access requires an `ACTIVE` identity principal, `ACTIVE` organization, and `ACTIVE` membership. Tenant business operations must use a server-resolved context and an explicit active role/permission grant scoped to that organization. `TenantAuthorizationService` provides the reusable default-deny permission check; support-request and message endpoints apply it together with resource ownership and tenant predicates.
+- `OrganizationContextFilter` rejects requests to non-authentication API routes unless the current session contains an eligible selected membership. It places only the revalidated server-side context on the request; handlers still need resource-level permission checks.
+- Browser clients obtain a CSRF token from `GET /api/v1/auth/csrf` and submit it for state-changing requests, including logout. Spring Security's CSRF protection is enabled.
+- Session fixation protection is enabled. Cookie defaults are HttpOnly, Secure, and SameSite=Lax, with a 30-minute session timeout. The Secure flag may be disabled only for local HTTP development.
+- Authentication and authorization errors expose generic 401/403 responses without provider details, tokens, or account-existence information. Provider or identity-store outages return a generic 503. Credentials and tokens must not be logged.
 
 ## 7. Authorization and RBAC
 
-Logical permissions below describe intended policy scopes; they are not fixed role names or an exhaustive policy language.
+The implementation evaluates documented permission-catalog codes through active, tenant-scoped role and grant records. Support API operation keys are defined below, but no role names, permission-catalog rows, or grants are seeded. Role-to-permission mappings and role/grant administration remain policy decisions.
 
 | Capability | Intended actor | Server-side rule |
 |---|---|---|
-| Own support request create/read/message/escalation | Employee | Authenticated active membership; same organization and permitted record ownership. |
-| Scoped support request/membership review | IT support analyst | Explicit `MembershipRole`, organization, resource, and action scope. |
+| Own support request create/read/message/escalation | Employee | Explicit `support-requests:create`, `support-requests:read:own`, `support-requests:update`, `support-requests:messages:read`, and `support-requests:messages:create` keys plus server-verified ownership. |
+| Organization-scoped request read/update/assignment/close | IT support analyst | Explicit organization read and operation keys; every resource lookup remains organization-scoped. |
 | Proposal review/decision | Authorized approver | Explicit reviewer authorization for the proposal's organization and action. |
 | Knowledge curation | Organization administrator | Only when optional admin configuration is enabled; organization-scoped. |
 | Audit read | Governance/audit reviewer | Explicit audit-read permission; administrator status alone is insufficient. |
@@ -98,8 +97,10 @@ Spring Boot evaluates authorization for every protected read/write and again bef
 |---|---|---:|---|
 | `Content-Type: application/json` | Request with body | Yes | JSON request representation. |
 | `Accept: application/json` | Public request | Recommended | Preferred response format. |
-| Configured authentication header/cookie | Public request | Protected paths | Exact name and scheme depend on the unresolved authentication decision; never use an AI/service credential in the browser. |
-| `X-Correlation-ID` | Request/response | Optional inbound; always returned/generated | Opaque correlation value. The server validates length/format or replaces invalid input. Not an authorization credential. |
+| `JSESSIONID` session cookie | Browser request | Protected paths | HttpOnly, Secure, SameSite=Lax by default; session is server-side. Never use an AI/service credential in the browser. |
+| `Idempotency-Key` | Support request and message creation | Yes | 1–128 characters from `[A-Za-z0-9._:-]`; hashed at rest and scoped to organization and authenticated membership. |
+| `X-CSRF-TOKEN` | State-changing browser request | Required when CSRF protection applies | Obtain the current token from `GET /api/v1/auth/csrf`; do not disable CSRF for browser sessions. |
+| `X-Correlation-ID` | Request/response | Optional inbound; always returned/generated | Opaque correlation value. The frontend creates one per API operation, reuses it for its CSRF preflight, and propagates it to Spring Boot; the server validates or replaces invalid input. Not an authorization credential. |
 | `Idempotency-Key` | Selected POST requests | Required on create/action requests as noted | Client-generated opaque key scoped to authenticated actor, organization, route, and request-body fingerprint. Exact retention window is unresolved. |
 | `If-Match` | Conditional update where enabled | Optional contract decision | If implemented, must be tied to current representation/version; unsupported preconditions return `428` or documented conflict. No ETag/version field is assumed by this document. |
 
@@ -163,8 +164,8 @@ Do not disclose stack traces, SQL, prompts, secrets, internal hostnames, unautho
 | HTTP | Use |
 |---:|---|
 | 400 | Malformed JSON, invalid query/path syntax, unsupported fields, or validation errors. Return `VALIDATION_FAILED` or another existing 400-specific error code. |
-| 401 | Missing or invalid OIDC/session authentication. Return `UNAUTHORIZED` when implemented. No principal or organization data is inferred in this state. |
-| 403 | Authenticated caller lacks the required platform or organization capability. Return `FORBIDDEN`; use a concealed 404 only where policy requires hiding resource existence. |
+| 401 | Missing or invalid OIDC/session authentication. Return `UNAUTHENTICATED`. No principal or organization data is inferred in this state. |
+| 403 | Authenticated caller lacks the required platform or organization capability. Return `ACCESS_DENIED`; use a concealed 404 only where policy requires hiding resource existence. |
 | 404 | Resource not found or intentionally concealed by authorization policy. Return `RESOURCE_NOT_FOUND`. |
 | 409 | State conflict, uniqueness conflict, duplicate/idempotency conflict, invalid lifecycle transition, stale proposal, or already-decided approval. Return `CONFLICT` when implemented. |
 | 413 | Request exceeds documented size limit. |
@@ -179,64 +180,97 @@ Validation errors do not retry. Authorization/policy denials are not retryable. 
 
 ## 11. Authentication API Contracts
 
-### POST `/api/v1/auth/login`
+### GET `/oauth2/authorization/enterprise-oidc`
+
+Starts the configured OIDC authorization-code login in the browser. This endpoint exists only when `OIDC_ENABLED=true`; it redirects to the configured issuer and accepts no client-supplied identity or organization.
+
+### GET `/login/oauth2/code/enterprise-oidc`
+
+OIDC provider callback handled by Spring Security. The callback validates the OIDC response, resolves or provisions the exact external identity, and establishes the server-side session. Authentication failures redirect to the generic `/api/v1/auth/login-failed` response; provider or identity-store outages return a generic `503 AUTHENTICATION_UNAVAILABLE`.
+
+### GET `/api/v1/auth/csrf`
+
+Returns the current CSRF header name, parameter name, and token for browser requests. The response is non-cacheable; the token is not an authentication credential.
+
+### GET `/api/v1/auth/session`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Authenticate a controlled demo identity through the configured authentication adapter. |
-| Authentication | Not required to begin authentication; apply abuse controls. |
-| Required permission | None before login. |
-| Path/query | None. |
-| Request JSON | Mechanism-neutral envelope; `authentication` shape is intentionally unresolved. |
-| Success | `200 OK`, common envelope with the authenticated principal/membership profile and permitted capability summary. The selected mechanism establishes its session/credential without this contract exposing a provider or token format. |
-| Errors | `400`, `401`, `429`, `500`, `503`. Do not distinguish unknown identity if that would disclose account state. |
-| Validation | Require configured authentication fields; reject client-supplied organization/role as authority; never log `authentication` values. |
-| Traceability | SRS-AUTH-001–006, SRS-AUTHZ-001; UC-001. |
+| Purpose | Confirm the current authenticated global identity. |
+| Authentication | Required server-side session. |
+| Success | `200 OK` with `identityPrincipalId` only. |
+| Errors | `401` if unauthenticated; `403` if denied. |
+| Validation | Does not select or report an organization, membership, role, or capability. |
+
+### GET `/api/v1/auth/organization-context/options`
+
+Returns the caller's active memberships in active organizations, with membership ID, organization ID, and display name. It does not expose memberships belonging to another principal or memberships that are not eligible for access.
+
+| Contract field | Definition |
+|---|---|
+| Authentication | Required server-side session. |
+| Success | `200 OK`, possibly an empty list. |
+| Errors | `401` unauthenticated; `403` if the global principal is disabled; `500` on an unexpected failure. |
+| Validation | Memberships are looked up by the authenticated global principal; the client cannot supply an organization filter. |
+
+### GET `/api/v1/auth/organization-context`
+
+Returns the selected organization and membership from the current server-side session after revalidating principal, membership, and organization lifecycle.
+
+| Contract field | Definition |
+|---|---|
+| Authentication | Required server-side session. |
+| Success | `200 OK` with `organizationId`, `membershipId`, and `organizationName`. |
+| Errors | `401`, `403` if context is no longer eligible, `409 ORGANIZATION_CONTEXT_REQUIRED` if none is selected, `500` on an unexpected failure. |
+| Validation | Uses the stored membership ID and authenticated principal; an organization ID from the request is not used. Invalid stale context is cleared. |
+
+### PUT `/api/v1/auth/organization-context`
+
+Selects one of the authenticated principal's own eligible memberships and stores that membership ID in the server-side session. The membership ID is an untrusted selector, not authority; the server verifies ownership and active lifecycle before storing it. A CSRF token is required.
 
 ```json
-{
-  "identity": "demo.employee",
-  "authentication": {
-    "mechanism": "configured-demo-mechanism",
-    "proof": "<mechanism-specific-value>"
-  }
-}
+{"membershipId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}
 ```
 
-```json
-{
-  "data": {
-    "authenticated": true,
-    "identity": {
-      "identityPrincipalId": "11111111-1111-4111-8111-111111111111",
-      "organizationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      "membershipId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      "displayName": "Demo Employee",
-      "roles": ["employee"]
-    },
-    "capabilities": ["support-requests:create", "support-requests:read:own"]
-  },
-  "meta": {
-    "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
-  }
-}
-```
+| Contract field | Definition |
+|---|---|
+| Authentication | Required server-side session. |
+| Success | `200 OK` with the selected organization and membership context. |
+| Errors | `400` malformed request; `401`; `403 ORGANIZATION_ACCESS_DENIED` for an ineligible membership; `404 RESOURCE_NOT_FOUND` if the membership is not owned by the caller; `500` on an unexpected failure. |
+| Validation | Accepts no organization ID, ignores no caller-supplied role, and requires a valid CSRF token. |
+
+### DELETE `/api/v1/auth/organization-context`
+
+Clears the current session's selected organization membership. Requires a valid CSRF token; does not invalidate the authenticated session.
+
+| Contract field | Definition |
+|---|---|
+| Authentication | Required server-side session. |
+| Success | `204 No Content`. |
+| Errors | `401`, `403` if CSRF validation fails. |
+| Validation | Only the caller's selected session context is cleared. |
+
+### GET `/api/v1/auth/login-failed`
+
+Returns a generic `401 AUTHENTICATION_FAILED` response without exposing provider errors or account state.
 
 ### POST `/api/v1/auth/logout`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | End the current authenticated client session where supported by the selected mechanism. |
-| Authentication | Required current session/credential. |
+| Purpose | End the current authenticated server-side session. |
+| Authentication | Required current session. |
 | Required permission | Authenticated principal. |
 | Path/query | None. |
 | Request body | Empty; no JSON body. |
 | Success | `204 No Content`. |
-| Errors | `401`, `500`, `503`; no protected details. |
+| Errors | `401`, `403`; no protected details. A valid CSRF token is required. |
 | Validation | Only the current caller session is targeted; no principal/session ID may select another principal's session. |
 | Traceability | SRS-AUTH-001, SRS-AUTH-004; UC-001. |
 
 ### GET `/api/v1/identity/me`
+
+This is a future profile contract and is not implemented by the authentication foundation. The current implemented endpoint is `GET /api/v1/auth/session`, which returns only the global principal ID and does not select an organization.
 
 | Contract field | Definition |
 |---|---|
@@ -246,7 +280,7 @@ Validation errors do not retry. Authorization/policy denials are not retryable. 
 | Path/query/body | None. |
 | Success | `200 OK`; only server-resolved `identityPrincipalId`, `organizationId`, `membershipId`, and non-secret `Role`/capability data. |
 | Errors | `401`, `403`, `500`. |
-| Validation | Never return authentication proof, signing material, provider/service credentials, or another principal's data. The identity principal may hold memberships in multiple organizations, but this response shows only the server-selected current organization and membership context. Organization selection/switching is an unresolved open contract decision; it is not a client-controlled organization-switch mechanism. |
+| Validation | Never return authentication proof, signing material, provider/service credentials, or another principal's data. The identity principal may hold memberships in multiple organizations; this response shows only a server-validated selected organization and membership context. |
 | Traceability | SRS-AUTH-002, SRS-AUTH-005, SRS-AUTHZ-002; UC-001. |
 
 ```json
@@ -265,7 +299,7 @@ Validation errors do not retry. Authorization/policy denials are not retryable. 
 }
 ```
 
-The example represents one server-resolved current organization and membership context. An `IdentityPrincipal` may have memberships in multiple organizations. Selection or switching of the current organization is not defined by this contract and must not be implemented as a client-controlled organization or membership authority.
+The example represents one server-resolved current organization and membership context. An `IdentityPrincipal` may have memberships in multiple organizations. Context selection uses the authenticated principal's verified membership ID, which is checked server-side and stored in the session; a client-controlled organization ID is never authority.
 
 ## 12. Identity and Organization Membership API Contracts
 
@@ -308,12 +342,13 @@ All support request endpoints operate on the canonical `SupportRequest` entity. 
 |---|---|
 | Purpose | Create an organization-scoped internal support request. |
 | Authentication | Required. |
-| Required permission | `support-requests:create` or equivalent employee policy. |
+| Required permission | `support-requests:create`. |
 | Path/query | None. |
+| Request headers | Required `Idempotency-Key` (1–128 characters from `[A-Za-z0-9._:-]`); raw key is never persisted. |
 | Request body | Required `title`, `description`; do not accept authoritative requester membership, organization, status, external request ID, role, or approval state. |
-| Success | `201 Created`, `Location` to resource; the `SupportRequest` is persisted and the bounded initial analysis may complete within the answer deadline. Return the accurate SRS workflow outcome and any validated result. |
-| Errors | `400`, `401`, `403`, `409` idempotency conflict, `413`, `429`, `500`, `503`. |
-| Validation | Nonblank bounded title/description; reject unknown security-sensitive fields; treat text as untrusted. Persist only after validation. |
+| Success | `201 Created`, `Location` to resource; the request is persisted in `open` status. Analysis is not started by this endpoint in this milestone. |
+| Errors | `400`, `401`, `403`, `409` idempotency conflict, `429`, `500`, `503`. |
+| Validation | Nonblank title up to 255 characters and description up to 12,000 characters; reject unknown fields; treat text as untrusted. Requester membership and organization are server-derived. |
 | Traceability | SRS-FR-001–002, SRS-TKT-001, SRS-TEN-001–002, SRS-API-001–002; UC-002. |
 
 ```json
@@ -329,18 +364,7 @@ All support request endpoints operate on the canonical `SupportRequest` entity. 
     "requestId": "22222222-2222-4222-8222-222222222222",
     "title": "VPN connection issue",
     "description": "The VPN client disconnects shortly after connecting.",
-    "outcomeStatus": "answered",
-    "recommendation": {
-      "summary": "The request may relate to an unstable network connection.",
-      "facts": [],
-      "suggestions": [
-        {
-          "text": "Check whether the connection remains stable on another approved network.",
-          "sourceIds": []
-        }
-      ],
-      "uncertainty": "No eligible source confirmed a specific VPN configuration."
-    },
+    "status": "open",
     "createdAt": "2026-11-13T07:55:00Z",
     "updatedAt": "2026-11-13T07:55:00Z"
   },
@@ -350,7 +374,7 @@ All support request endpoints operate on the canonical `SupportRequest` entity. 
 }
 ```
 
-If the initial analysis exceeds its deadline after the support request is persisted, return the actual persisted `failed` or `escalated` state; never claim an answer. `POST /support-requests/{requestId}/analysis` is available for a separately requested/repeated bounded analysis. Any internal initial state must not be presented as a terminal SRS outcome.
+The initial `open` state is an internal processing state, not a terminal SRS outcome. AI analysis remains a separate synchronous operation at `POST /api/v1/support-requests/{requestId}/analysis`; request creation does not invoke it automatically.
 
 ### GET `/api/v1/support-requests`
 
@@ -358,41 +382,41 @@ If the initial analysis exceeds its deadline after the support request is persis
 |---|---|
 | Purpose | List support requests accessible to the caller. |
 | Authentication | Required. |
-| Required permission | Employee own-request read or explicit analyst organization-scoped request read. |
-| Path/query | Query: `limit`, `cursor`, optional `status`, `sort`; no client authority via `organizationId`, `identityPrincipalId`, or `membershipId`. |
+| Required permission | `support-requests:read:own` for requester-owned records or `support-requests:read:organization` for organization-wide reads. |
+| Path/query | Query: `limit` (default 20, range 1–100), `cursor`, optional allow-listed `status`; fixed newest-first order. No client authority via `organizationId`, `identityPrincipalId`, or `membershipId`. |
 | Request body | None. |
 | Success | `200 OK`, paginated support request summaries. |
 | Errors | `400`, `401`, `403`, `429`, `500`, `503`. |
-| Validation | Allowlisted status/sort; all filters combined with server-resolved tenant and record scope. |
+| Validation | Allowed statuses only; all filters combine with the server-resolved tenant and record scope. Results order by `created_at DESC, request_id DESC`. |
 | Traceability | SRS-FR-002, SRS-FR-018, SRS-TEN-002, SRS-TKT-002, SRS-API-002; UC-003, UC-011. |
 
 ### GET `/api/v1/support-requests/{requestId}`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Retrieve an authorized support request and permitted response/source metadata. |
+| Purpose | Retrieve an authorized support request. Response/source metadata is not part of this milestone. |
 | Authentication | Required. |
-| Required permission | Request owner or explicitly authorized analyst/reviewer. |
+| Required permission | `support-requests:read:own` for the requester or `support-requests:read:organization` for an organization-scoped reader. |
 | Path parameters | `requestId`: tenant-owned support request UUID. |
 | Query/body | None. |
 | Success | `200 OK`, support request representation. |
 | Errors | `400`, `401`, `403` or concealed `404`, `500`, `503`. |
-| Validation | Validate UUID; check organization and resource permissions before loading/disclosing details. |
+| Validation | Query by both server-resolved organization and request ID; conceal non-owned records when organization-wide read is absent. |
 | Traceability | SRS-FR-002–005, SRS-TEN-002, SRS-TKT-002, SRS-API-002; UC-003. |
 
 ### PATCH `/api/v1/support-requests/{requestId}`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Apply a defined workflow transition; this is the only supported support request update in MVP. |
+| Purpose | Apply a constrained workflow transition; arbitrary field patching is not supported. |
 | Authentication | Required. |
-| Required permission | Employee escalation on an accessible owned support request, or analyst transition explicitly allowed by workflow policy. |
+| Required permission | `support-requests:update` and an applicable own-request or organization-wide read scope; escalation also requires `support-requests:messages:create`. |
 | Path parameters | `requestId`: tenant-owned support request UUID. |
 | Query | None. |
-| Request body | Exactly one `outcomeStatus` transition from the allowlisted workflow; no arbitrary field patching. |
-| Success | `200 OK`, persisted current support request status. |
+| Request body | `outcomeStatus` and optional `reason`. An owner may request `escalated` with a required reason (persisted as a clarification message). An organization-scoped reader may set `in_progress` or set `answered` only after a response message exists. |
+| Success | `200 OK`, persisted support request representation. |
 | Errors | `400`, `401`, `403` or concealed `404`, `409` invalid/stale transition, `500`, `503`. |
-| Validation | Reject unsupported statuses and transitions; do not accept AI-only state updates. Persist transition and audit reference before reporting success. |
+| Validation | Enforce the transition matrix in the canonical database model. Reject user attempts to set `awaiting_approval`, `rejected`, or `failed`; those outcomes require later workflow/system integration. Optimistic row versioning rejects stale concurrent writes. |
 | Traceability | SRS-FR-013, SRS-FR-018, SRS-AUTHZ-008, SRS-TKT-002–004, SRS-TKT-007, SRS-DB-006, SRS-ERR-009; UC-011. |
 
 ```json
@@ -406,7 +430,7 @@ If the initial analysis exceeds its deadline after the support request is persis
 {
   "data": {
     "requestId": "22222222-2222-4222-8222-222222222222",
-    "outcomeStatus": "escalated",
+    "status": "escalated",
     "updatedAt": "2026-11-13T08:03:00Z"
   },
   "meta": {
@@ -415,7 +439,28 @@ If the initial analysis exceeds its deadline after the support request is persis
 }
 ```
 
-No separate arbitrary status endpoint is defined; the PATCH operation is the constrained status transition contract. Initial/in-progress state names must be fixed as an implementation detail consistent with the SRS outcome set.
+### PATCH `/api/v1/support-requests/{requestId}/assignment`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Assign or unassign a request to one active membership in the same organization; this is not an external ticket queue. |
+| Authentication | Required. |
+| Required permission | `support-requests:assign` and `support-requests:read:organization`. |
+| Request body | Required `assignedToMembershipId`; UUID assigns to that active same-organization membership; explicit `null` unassigns. |
+| Success | `200 OK`, persisted support request representation. |
+| Errors | `400`, `401`, `403` or concealed `404`, `409`, `500`. |
+| Validation | The acting membership is server-derived. Reject cross-organization, pending, suspended, revoked, or disabled assignees. |
+
+### POST `/api/v1/support-requests/{requestId}/close`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Close a request without deleting its record or messages. |
+| Authentication | Required. |
+| Required permission | `support-requests:close` and applicable own-request or organization-wide read scope. |
+| Success | `200 OK`, persisted support request representation with `closed` status. |
+| Errors | `401`, `403` or concealed `404`, `409` invalid transition, `500`. |
+| Validation | Closed requests are terminal; repeated or stale transitions return `409`. |
 
 ## 14. Request Message API Contracts
 
@@ -425,13 +470,13 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 |---|---|
 | Purpose | List permitted `RequestMessage` rows for an accessible support request. |
 | Authentication | Required. |
-| Required permission | Support request owner or explicitly authorized analyst. |
+| Required permission | `support-requests:messages:read` plus own-request or organization-wide request-read permission. |
 | Path parameters | `requestId`: tenant-owned support request UUID. |
-| Query | `limit`, `cursor`, optional `messageKind` allowlist. |
+| Query | `limit` (default 20, range 1–100), `cursor`, optional `messageKind` (`clarification`, `response`, `internal_note`). |
 | Body | None. |
 | Success | `200 OK`, paginated request message entries. |
 | Errors | `400`, `401`, `403` or concealed `404`, `429`, `500`. |
-| Validation | Tenant/resource check before returning body/source references. Author attribution uses the canonical optional `authorMembershipId` for human or analyst authors and omits it for system or AI authors. The canonical `author_kind` vocabulary and public representation remain a contract decision until approved; do not expose an invented author enum. |
+| Validation | Tenant/resource check precedes message retrieval. Results order by `created_at DESC, message_id DESC`. Internal notes are returned only to organization-scoped readers. `authorMembershipId` is present for membership authors and null for system/AI; API callers cannot choose author kind. |
 | Traceability | SRS-TKT-002–004, SRS-TEN-002, SRS-AUTHZ-003; UC-003, UC-011. |
 
 ### POST `/api/v1/support-requests/{requestId}/messages`
@@ -440,13 +485,14 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 |---|---|
 | Purpose | Add an employee clarification or authorized analyst note to an internal support request. |
 | Authentication | Required. |
-| Required permission | Request owner for a member clarification; explicit analyst permission for an analyst note. |
+| Required permission | `support-requests:messages:create` plus applicable own-request or organization-wide request-read permission. |
 | Path parameters | `requestId`: tenant-owned support request UUID. |
 | Query | None. |
-| Request body | `body`, `messageKind`; author membership and organization are server-derived. The canonical optional `authorMembershipId` is never accepted from the request body. |
+| Request headers | Required `Idempotency-Key` (1–128 characters from `[A-Za-z0-9._:-]`). Raw key is never persisted. |
+| Request body | `body`, `messageKind`; author membership and organization are server-derived. Requester-owned messages must be `clarification`; organization-scoped authors may create `response` or `internal_note`. |
 | Success | `201 Created`, persisted request message representation. |
 | Errors | `400`, `401`, `403` or concealed `404`, `409`, `413`, `429`, `500`, `503`. |
-| Validation | Nonblank bounded body; allowed message kinds only; reject author, organization, status, and external identity fields; content is untrusted. |
+| Validation | Nonblank body up to 12,000 characters; allowed kinds only; reject unknown body fields including author, organization, status, and external identity fields. Content is untrusted. Idempotency keys are hashed and bound to an actor-scoped request fingerprint; replay with a different body returns `409`. |
 | Traceability | SRS-AI-007, SRS-TKT-001, SRS-TKT-003–004, SRS-TEN-001–002, SRS-API-002; UC-002, UC-011. |
 
 ```json
@@ -458,12 +504,20 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 
 ```json
 {
+  "messageKind": "response",
+  "body": "The issue is resolved after reconnecting the access point."
+}
+```
+
+```json
+{
   "data": {
     "messageId": "33333333-3333-4333-8333-333333333333",
     "requestId": "22222222-2222-4222-8222-222222222222",
     "authorMembershipId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    "messageKind": "clarification",
-    "body": "The issue occurs on the office Wi-Fi network.",
+    "authorKind": "membership",
+    "messageKind": "response",
+    "body": "The issue is resolved after reconnecting the access point.",
     "createdAt": "2026-11-13T08:04:00Z"
   },
   "meta": {
@@ -478,20 +532,21 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Request configured AI analysis for an accessible support request; returns a run reference and does not expose FastAPI. |
+| Purpose | Synchronously run the bounded IT Support Agent through Spring Boot and its private FastAPI client, durably record the run, AI message, result, citations, and authoritative request outcome. FastAPI is never exposed to the browser. |
 | Authentication | Required. |
-| Required permission | Support request owner or explicitly authorized analyst; backend authorizes analysis. |
+| Required permission | `support-requests:analysis:create`, applicable own-request or organization-wide request-read permission, and `knowledge:retrieve` for filtered retrieval. |
 | Path parameters | `requestId`: tenant-owned support request UUID. |
 | Query | None. |
-| Request body | Optional bounded `analysisMode` from configured allowlist and optional `includeTroubleshooting` boolean. No prompt, provider, organization, tool, or authorization override. |
-| Success | `202 Accepted` with persisted `agentRunId`, current run status, and poll URL. |
-| Errors | `400`, `401`, `403` or concealed `404`, `409` duplicate/conflicting request, `429`, `500`, `503`, `504`. |
-| Validation | Request-scoped deadline; actor/tenant access check before FastAPI call; input and retrieval context minimized and permission-filtered. Idempotency key recommended/required by deployment contract to suppress duplicate runs. |
+| Request body | Optional `includeTroubleshooting` boolean (defaults to false). Question text is taken from the authorized support request. Reject unknown fields; no client prompt, provider, organization, membership, tool, or authorization override. |
+| Required header | `Idempotency-Key`: 1–128 ASCII characters from `[A-Za-z0-9._:-]`. Only its SHA-256 hash and a request fingerprint are persisted. |
+| Success | `200 OK` with persisted `requestId`, `agentRunId`, `status`, exact `configVersion`, structured `result`, `resultMessageId`, run timestamps, and correlation ID. An identical completed replay returns the persisted result after reauthorizing its citations. |
+| Errors | `400` malformed input or disabled troubleshooting option, `401` unauthenticated, `403` missing permission, concealed `404` inaccessible request, `409` key/payload conflict, in-progress run, invalid request state, or exhausted attempts, `502` invalid AI response/citation, `503` service/provider/config unavailable, `504` deadline exceeded. |
+| Validation | Revalidate active tenant context and request access; only `OPEN`, `IN_PROGRESS`, or retryable `FAILED` requests may start. Pin the latest enabled tenant configuration, retrieve using the same server-resolved membership, send no more than 20 eligible chunks, and validate correlation, request/run IDs, response bounds, recommendation/reason consistency, and exact citation metadata against both retrieved and currently visible chunks before committing. |
+| Lifecycle | Create the run as `PENDING` and transition it to `RUNNING` in the start transaction; commit `RUNNING` and minimized lifecycle/audit events before calling FastAPI. Persist the AI response message, structured result, `MessageSource` rows, request status, final run status, and audit event in one transaction. At most two attempts use the original idempotency key; a `RUNNING` attempt older than 30 seconds can be recovered only by a matching retry. |
 | Traceability | SRS-FR-006, SRS-FR-019–020, SRS-AI-001–009, SRS-API-004–005, SRS-API-009, SRS-ERR-004–006; UC-004–007. |
 
 ```json
 {
-  "analysisMode": "support_answer",
   "includeTroubleshooting": true
 }
 ```
@@ -499,10 +554,30 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 ```json
 {
   "data": {
-    "agentRunId": "44444444-4444-4444-8444-444444444444",
     "requestId": "22222222-2222-4222-8222-222222222222",
-    "status": "queued",
-    "statusUrl": "/api/v1/agent-runs/44444444-4444-4444-8444-444444444444"
+    "agentRunId": "44444444-4444-4444-8444-444444444444",
+    "status": "completed",
+    "configVersion": 3,
+    "result": {
+      "recommendation": "answer",
+      "decisionReason": "supported_information",
+      "answer": "Use the password reset portal.",
+      "suggestions": [],
+      "sources": [
+        {
+          "documentId": "99999999-9999-4999-8999-999999999999",
+          "chunkId": "88888888-8888-4888-8888-888888888888",
+          "documentKey": "password-help",
+          "revision": 1,
+          "title": "Password help",
+          "sourceReference": null,
+          "chunkNumber": 1
+        }
+      ]
+    },
+    "resultMessageId": "33333333-3333-4333-8333-333333333333",
+    "startedAt": "2026-12-02T07:25:00Z",
+    "completedAt": "2026-12-02T07:25:02Z"
   },
   "meta": {
     "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
@@ -510,130 +585,145 @@ No separate arbitrary status endpoint is defined; the PATCH operation is the con
 }
 ```
 
-The exact asynchronous execution mechanism is unresolved; `202` specifies the public accepted-work contract, not a queue/broker or separate service.
+`decisionReason` is one of `supported_information`, `insufficient_evidence`, `sensitive_request`, `conflicting_evidence`, `uncertain`, `clarification_required`, or `human_review_required`. Only `supported_information` may accompany `answer`; only `clarification_required` may accompany `clarify`; the other reasons require `escalate`. `answer` results require at least one source. AI messages use `authorKind=ai`; citations are represented by normalized `MessageSource` rows. The run link to its result message is persisted.
 
-## 16. Agent Run API Contracts
-
-### GET `/api/v1/agent-runs/{agentRunId}`
+### GET `/api/v1/support-requests/{requestId}/agent-runs/{agentRunId}`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Read current persisted status and validated result of a correlated workflow. |
+| Purpose | Read the current persisted status and minimized lifecycle metadata for one run. |
 | Authentication | Required. |
-| Required permission | Access to the parent support request and organization; analyst scope may apply. |
-| Path parameters | `agentRunId`: UUID. |
-| Query/body | None. |
-| Success | `200 OK`, run status, timestamps, response semantics, verified eligible source references, optional proposal reference. |
-| Errors | `400`, `401`, `403` or concealed `404`, `500`, `503`. |
-| Validation | Reauthorize parent resource; never return raw prompt, internal credentials, or unvalidated model citations. Status comes from backend state. |
-| Traceability | SRS-FR-004–006, SRS-AI-003–008, SRS-AUD-006, SRS-API-002; UC-004–007. |
+| Required permission | Access to the parent support request using own-request or organization-wide read permission. |
+| Success | `200 OK` with `requestId`, `agentRunId`, `status`, pinned `configVersion`, bounded `attemptCount`, and timestamps. It does not return answer text or citations. |
+| Errors | `401`, `403` or concealed `404`, `500`, `503`. |
+| Validation | Query by server-resolved organization, request ID, and run ID. Run IDs do not grant access. |
 
-### GET `/api/v1/agent-runs/{agentRunId}/events`
+### POST `/api/v1/agent-configurations/it-support`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | Retrieve permitted, minimized events for a workflow run. |
+| Purpose | Create an immutable tenant-specific configuration revision for the platform-controlled `it-support` definition version `1`. |
 | Authentication | Required. |
-| Required permission | Parent support request access; more detailed agent-event visibility may be restricted to analysts. |
-| Path parameters | `agentRunId`: UUID. |
-| Query | `limit`, `cursor`, optional allowlisted `eventType`. |
-| Body | None. |
-| Success | `200 OK`, ordered event metadata with timestamps/outcomes. |
-| Errors | `400`, `401`, `403` or concealed `404`, `429`, `500`. |
-| Validation | Tenant scope and parent access; omit full prompts, sensitive chunks, credentials, and untrusted narrative as proof. |
-| Traceability | SRS-AI-003, SRS-AI-008, SRS-AUD-001–006, SRS-TEN-002; UC-007, UC-013. |
-
-Example result shape:
+| Required permission | `agents:configure`. No role or membership is granted this permission by the migration. |
+| Request body | Required `enabled`; optional `maxRetrievalResults` (1–20; default 20) and `allowTroubleshooting` (default false). Every call creates a new revision; existing runs remain pinned to their exact revision. |
+| Success | `200 OK` with agent definition/version, configuration version, enabled state, effective bounds, and creation time. |
+| Errors | `400` invalid values, `401`, `403`, `409` configuration version limit reached, `503` missing definition. |
+| Audit | Configuration creation and actor are recorded in `AuditEvent`; no prompts, answers, or source content are recorded. |
 
 ```json
 {
-  "data": {
-    "agentRunId": "44444444-4444-4444-8444-444444444444",
-    "status": "completed",
-    "recommendation": {
-      "summary": "The request may relate to an unstable network connection.",
-      "facts": [],
-      "suggestions": [
-        {
-          "text": "Check whether the connection remains stable on another approved network.",
-          "sourceIds": []
-        }
-      ],
-      "uncertainty": "No eligible source confirmed a specific VPN configuration."
-    },
-    "policyDecision": null,
-    "humanDecision": null,
-    "toolResult": null
-  },
-  "meta": {
-    "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
-  }
+  "enabled": true,
+  "maxRetrievalResults": 20,
+  "allowTroubleshooting": false
 }
 ```
 
-`recommendation` is AI-generated and non-authoritative. `policyDecision`, `humanDecision`, and `toolResult` are separate backend/human/simulation records and must not be inferred from recommendation text.
+## 16. Agent Run API Contracts
+
+The synchronous analysis route above returns the committed result. The status route does not expose a result; the support-request message API remains the separately authorized user-visible message resource.
+
+### GET `/api/v1/support-requests/{requestId}/agent-runs/{agentRunId}`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Read current persisted status and minimized run metadata. |
+| Authentication | Required. |
+| Required permission | Access to the parent support request using own-request or organization-wide read scope. |
+| Path parameters | `requestId`, `agentRunId`: tenant-owned UUIDs. |
+| Query/body | None. |
+| Success | `200 OK`, run status, exact configuration version, bounded attempt count, and timestamps; no answer or citation content. |
+| Errors | `401`, `403` or concealed `404`, `500`, `503`. |
+| Validation | Query by the server-resolved organization, request ID, and run ID. Status comes from backend state; run IDs are not authority. |
+| Traceability | SRS-FR-004–006, SRS-AI-003–008, SRS-AUD-006, SRS-API-002; UC-004–007. |
+
+There is no public agent-event endpoint. `AgentEvent` is an internal minimized lifecycle record, not a user-facing narrative or source-content channel.
 
 ## 17. Knowledge Management API Contracts
 
-Knowledge retrieval is permission-aware and server-scoped. Knowledge document listing does not expose unrestricted chunk contents.
+Knowledge operations require a server-resolved active organization context and the listed tenant RBAC permission. Organization-wide visibility still requires the operation permission. Restricted visibility is additive through active same-organization membership grants or active grants to roles currently assigned to the caller. Inaccessible document IDs are concealed as `404`; clients cannot supply an organization, curator, or acting membership.
+
+The current ingestion path accepts curated UTF-8 plain text, splits it into 2,000-code-point chunks with 200-code-point overlap, and atomically stores chunks/content hashes before changing a document from `draft` to `active`. It is synchronous; failed transactions leave the document in `draft` for retry. `draft`, `active`, and terminal `archived` are the lifecycle/processing states. Content changes require a new document revision. Access mode is the audience/classification boundary; no separate sensitivity taxonomy is defined. Content is always untrusted data.
 
 ### GET `/api/v1/knowledge/documents`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | List approved/active curated documents the caller may discover. |
+| Purpose | List active document metadata visible to the caller. |
 | Authentication | Required. |
-| Required permission | Authenticated organization membership with permission to view document metadata; platform/organization administration is separate. |
-| Path/query | Query: `limit`, `cursor`, optional `status` restricted to allowed values. |
+| Required permission | `knowledge:documents:read`. |
+| Query | `limit` (default 20, range 1–100), `cursor`; newest-first keyset order. |
 | Body | None. |
-| Success | `200 OK`, organization- and permission-filtered document metadata. |
+| Success | `200 OK`, permitted metadata only with a context-bound next cursor when more rows exist. |
 | Errors | `400`, `401`, `403`, `429`, `500`, `503`. |
-| Validation | Ignore/reject client organization filters; do not expose inaccessible titles, snippets, or citations. |
-| Traceability | SRS-FR-003, SRS-FR-015, SRS-RAG-001–004, SRS-RAG-009, SRS-TEN-002–003; UC-005, UC-014. |
+| Validation | Tenant, active status, visibility mode, and active grant predicates are applied in the query; no inaccessible title/source metadata is returned. |
 
 ### GET `/api/v1/knowledge/documents/{documentId}`
 
-| Contract field | Definition |
-|---|---|
-| Purpose | Retrieve authorized document metadata, not arbitrary chunk content. |
-| Authentication | Required. |
-| Required permission | Document visibility under the current organization membership, role, and grant attributes. |
-| Path parameters | `documentId`: UUID. |
-| Query/body | None. |
-| Success | `200 OK`, permitted metadata and status. |
-| Errors | `400`, `401`, `403` or concealed `404`, `500`. |
-| Validation | Check document status, tenant, and permission before response; never let title/source ID imply access. |
-| Traceability | SRS-FR-003, SRS-RAG-002–004, SRS-RAG-009, SRS-TEN-002–004; UC-005, UC-014. |
+Returns active document metadata only, after `knowledge:documents:read` and document-visibility checks. DRAFT, ARCHIVED, inaccessible, and cross-organization identifiers return concealed `404`.
 
-### POST `/api/v1/knowledge/documents` — Optional MVP-Should
+### POST `/api/v1/knowledge/documents`
 
 | Contract field | Definition |
 |---|---|
-| Purpose | If optional admin configuration is enabled, register curated demo text and permission metadata for controlled processing. This is not a general-purpose binary upload/bulk ingestion API. |
-| Authentication | Required. |
-| Required permission | Explicit organization-scoped knowledge administrator and enabled optional capability. |
-| Path/query | None. |
-| Request body | `title`, curated `content`, validated `permissionAttributes`, optional provenance reference. |
-| Success | `201 Created` only after content/chunks are safely stored and available according to processing status; otherwise return truthful pending/failed state. |
-| Errors | `400`, `401`, `403`, `409`, `413`, `415`, `500`, `503`. |
-| Validation | Synthetic/approved demo content only; enforce size/format limits, organization and permissions; treat text as untrusted; do not claim indexing success before persistence. Broad ingestion and uploaded executable/binary formats are out of scope. |
-| Traceability | SRS-FR-017 (MVP-Should), SRS-AUTHZ-005, SRS-RAG-008, SRS-DB-001–004, SRS-AUD-001–002; UC-014. |
+| Purpose | Register a new curated document revision in `draft` state. |
+| Required permission | `knowledge:documents:manage`. |
+| Request body | `documentKey` (1–100 printable ASCII characters), positive `revision`, `title` (1–255 characters), optional nonblank `sourceReference` (up to 1,000 characters), and `accessMode` (`ORGANIZATION_WIDE` or `RESTRICTED`). Curator and organization are server-derived. |
+| Success | `201 Created`, document metadata and `Location`. |
+| Errors | `400`, `401`, `403`, `409` duplicate organization/key/revision, `500`. |
+| Validation | Metadata registration does not ingest content. One organization cannot reuse a document key/revision. |
 
-```json
-{
-  "title": "VPN troubleshooting guide",
-  "content": "Curated demo guidance for checking a supported VPN connection.",
-  "sourceReference": "demo://knowledge/vpn-guide",
-  "permissionAttributes": {
-    "visibility": "organization",
-    "allowedRoleKeys": ["employee", "it_analyst"]
-  }
-}
-```
+### POST `/api/v1/knowledge/documents/{documentId}/ingestion`
 
-This contract is conditional and does not require the capability to be enabled in the MVP. Any separate document processing/embedding operation is not defined until the optional ingestion lifecycle and embedding provider are decided.
+| Contract field | Definition |
+|---|---|
+| Purpose | Ingest curated text for a registered draft, persist ordered chunks and activate the document atomically. |
+| Required permission | `knowledge:documents:manage`. |
+| Request body | `content`, nonblank and at most 200,000 Unicode code points; plain text only. |
+| Success | `200 OK`, document status `active` after all chunks and SHA-256 hashes are persisted. |
+| Errors | `400`, `401`, `403`, `404`, `409` if the document is not a draft, `413`, `500`, `503`. |
+| Validation | No binary upload, external fetch, embedding call, or client-supplied chunk IDs. Failed ingestion rolls back and leaves the document in `draft`. |
+
+`GET /api/v1/knowledge/documents/{documentId}/status` requires `knowledge:documents:manage` and returns the tenant-owned lifecycle/processing state, including draft records. `GET /api/v1/knowledge/documents/{documentId}/chunks` requires `knowledge:documents:read` plus document visibility and returns ordered chunks only for an active, visible document.
+
+### PUT `/api/v1/knowledge/documents/{documentId}` and POST `/api/v1/knowledge/documents/{documentId}/archive`
+
+Both require `knowledge:documents:manage`. PUT changes title, optional source reference, and access mode only; document key, revision, curator, content, and chunk IDs are immutable. Archive is a terminal transition from active; archived content is not returned or retrieved. Create a new revision to replace content.
+
+### POST and DELETE document access grants
+
+`POST /api/v1/knowledge/documents/{documentId}/user-grants` and `/role-grants` require `knowledge:access:manage` and accept `{ "targetId": "<same-organization-membership-or-role-uuid>" }`. Granting is limited to restricted documents; target membership/role must be active. A grant is attributed to the authenticated membership. An existing active grant is returned rather than duplicated.
+
+`DELETE /api/v1/knowledge/documents/{documentId}/user-grants/{grantId}` and `/role-grants/{grantId}` revoke a grant episode while preserving its ID and actor/time history. Re-granting creates a new episode. Cross-organization document, grant, role, membership, or grantor IDs are not resolved as authorized resources.
+
+### POST `/api/v1/knowledge/retrieval`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Return a bounded set of exact-phrase-matched chunks for a future authorized AI caller. |
+| Required permission | `knowledge:retrieve`. |
+| Request body | `query` (1–1,000 characters) and `limit` (1–20). |
+| Success | `200 OK`, eligible chunk text with document/chunk identifiers and permitted source metadata. |
+| Errors | `400`, `401`, `403`, `500`, `503`. |
+| Validation | The relational query applies organization, active-document, access-mode, grant, and role-membership predicates before projecting any content. Search ranking is not authorization. |
+
+This is a bounded temporary relational phrase-matching implementation behind a replaceable service boundary. It is not semantic/vector search and does not select a long-term retrieval provider. A provider-neutral embedding-generation interface exists, but no embedding generation or vector index is implemented. Spring Boot invokes the internal Python analysis contract after Java authorization and permission-filtered retrieval; the browser retrieval API remains a separate protected operation. Returned text must remain untrusted data; it cannot change system instructions, authorization, workflow state, or tool permissions.
 
 ## 18. Approval API Contracts
+
+### POST `/api/v1/support-requests/{requestId}/approvals`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Persist a request-bound proposal for an enabled, simulated, approval-required tool. |
+| Authentication | Required. |
+| Required permission | `approvals:create` and active membership with support-request access. |
+| Path parameters | `requestId`: UUID. |
+| Request body | `toolKey`, `toolVersion`, strictly validated `arguments`, and optional completed `agentRunId`. |
+| Headers | Required `Idempotency-Key`. |
+| Success | `201 Created` with immutable proposal/provenance identifiers, `PENDING` status, and expiry. |
+| Errors | `400`, `401`, `403`, concealed `404`, `409` unavailable/stale proposal or request, `500`, `503`. |
+| Validation | Organization, requester, policy, and run configuration are server-validated. The sole registered input has exactly `category` and `symptom`; unknown fields are rejected. |
+| Traceability | SRS-HITL-001–009, SRS-TOOL-001–006, SRS-AUD-001–003; UC-009. |
 
 ### GET `/api/v1/approvals`
 
@@ -641,10 +731,10 @@ This contract is conditional and does not require the capability to be enabled i
 |---|---|
 | Purpose | List pending approval requests visible to an authorized reviewer. |
 | Authentication | Required. |
-| Required permission | Explicit approver permission for organization/action. |
-| Path/query | Query: `limit`, `cursor`, optional `status` restricted to reviewer-visible states. |
+| Required permission | `approvals:read`; current implementation defaults to `PENDING` and accepts an optional uppercase status and `limit` (1–100). |
+| Path/query | Query: optional `status`, `limit`; cursor pagination is not implemented. |
 | Body | None. |
-| Success | `200 OK`, minimized proposal summaries scoped by server-resolved organization and reviewer scope. |
+| Success | `200 OK`, proposal summaries scoped by server-resolved organization and explicit permission. |
 | Errors | `400`, `401`, `403`, `429`, `500`. |
 | Validation | Do not accept organization scope from client; do not reveal unauthorized proposal existence. |
 | Traceability | SRS-FR-014, SRS-HITL-001–003, SRS-AUTHZ-004, SRS-TEN-001–002; UC-009. |
@@ -655,12 +745,12 @@ This contract is conditional and does not require the capability to be enabled i
 |---|---|
 | Purpose | Retrieve exact request context, proposed action/parameters, expected simulated effect, and state for human review. |
 | Authentication | Required. |
-| Required permission | Explicit organization/action-scoped approver permission. |
+| Required permission | `approvals:read` plus authorized support-request visibility. |
 | Path parameters | `approvalId`: UUID. |
 | Query/body | None. |
 | Success | `200 OK`, exact stored proposal and simulation label. |
 | Errors | `400`, `401`, `403` or concealed `404`, `500`. |
-| Validation | Verify current proposal and reviewer scope; reading is not approval; omit unrelated protected context. |
+| Validation | Resolve the approval within the server-selected organization; reading is not approval; omit unrelated protected context. |
 | Traceability | SRS-FR-014, SRS-HITL-002–005, SRS-AUTHZ-004, SRS-AUD-004; UC-009. |
 
 ### POST `/api/v1/approvals/{approvalId}/approve`
@@ -669,19 +759,18 @@ This contract is conditional and does not require the capability to be enabled i
 |---|---|
 | Purpose | Record an explicit human approval for the exact unchanged simulated proposal. Approval does not execute it. |
 | Authentication | Required. |
-| Required permission | Authorized human approver for organization and action. |
+| Required permission | `approvals:review`, active membership, and authorized support-request visibility. |
 | Path parameters | `approvalId`: UUID. |
 | Query | None. |
-| Request body | Explicit `decision: "approve"` and optional bounded comment. Reviewer identity is server-derived. |
-| Success | `200 OK` with recorded decision, expiry, and `executionStatus: "not_executed"`. |
+| Request body | Exactly `{"decision":"approve"}`. Reviewer identity is server-derived; comments are not accepted or persisted. |
+| Success | `200 OK` with recorded decision and expiry; approval does not execute the tool. |
 | Errors | `400`, `401`, `403` or concealed `404`, `409` already decided/expired/changed, `500`, `503`. |
 | Validation | Require explicit request and proposal binding; recheck current policy; approval persistence and required audit must succeed before success response. |
 | Traceability | SRS-FR-009–011, SRS-HITL-001–009, SRS-AUTHZ-004, SRS-AUTHZ-008–009, SRS-AUD-009; UC-009. |
 
 ```json
 {
-  "decision": "approve",
-  "comment": "Reviewed as a simulation."
+  "decision": "approve"
 }
 ```
 
@@ -689,10 +778,23 @@ This contract is conditional and does not require the capability to be enabled i
 {
   "data": {
     "approvalId": "55555555-5555-4555-8555-555555555555",
-    "decision": "approved",
+    "requestId": "22222222-2222-4222-8222-222222222222",
+    "agentRunId": null,
+    "agentDefinitionId": null,
+    "configVersion": null,
+    "toolKey": "simulate.support-diagnostic",
+    "toolVersion": "1",
+    "policyVersion": 1,
+    "status": "approved",
+    "proposedAction": {
+      "category": "network",
+      "symptom": "Intermittent connection drops"
+    },
+    "requestedByMembershipId": "88888888-8888-4888-8888-888888888888",
+    "decidedByMembershipId": "99999999-9999-4999-8999-999999999999",
+    "requestedAt": "2026-11-13T08:00:00Z",
     "decidedAt": "2026-11-13T08:10:00Z",
-    "expiresAt": "2026-11-13T08:20:00Z",
-    "executionStatus": "not_executed"
+    "expiresAt": "2026-11-13T08:15:00Z"
   },
   "meta": {
     "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
@@ -700,7 +802,7 @@ This contract is conditional and does not require the capability to be enabled i
 }
 ```
 
-The timestamp values illustrate fields only; they do not prescribe an approval validity period.
+Approval validity is currently a 15-minute implementation default pending governance approval. GET and decision requests lazily persist expiry when they encounter an expired approval; executions independently reject expired approvals.
 
 ### POST `/api/v1/approvals/{approvalId}/reject`
 
@@ -708,10 +810,10 @@ The timestamp values illustrate fields only; they do not prescribe an approval v
 |---|---|
 | Purpose | Record an explicit human rejection; no simulated tool may execute. |
 | Authentication | Required. |
-| Required permission | Authorized human approver for organization and action. |
+| Required permission | `approvals:review`, active membership, and authorized support-request visibility. |
 | Path parameters | `approvalId`: UUID. |
 | Query | None. |
-| Request body | Explicit `decision: "reject"` and optional bounded reason. |
+| Request body | Exactly `{"decision":"reject"}`. Reviewer identity is server-derived; reasons are not accepted or persisted. |
 | Success | `200 OK`, persisted rejected state and execution prohibited. |
 | Errors | `400`, `401`, `403` or concealed `404`, `409` already decided/stale, `500`, `503`. |
 | Validation | Server derives reviewer; persist decision and audit before success; repeated conflicting decision is `409`. |
@@ -719,8 +821,7 @@ The timestamp values illustrate fields only; they do not prescribe an approval v
 
 ```json
 {
-  "decision": "reject",
-  "reason": "The proposed simulated action is not needed."
+  "decision": "reject"
 }
 ```
 
@@ -732,13 +833,27 @@ The timestamp values illustrate fields only; they do not prescribe an approval v
 |---|---|
 | Purpose | List enabled allow-listed simulated tool summaries visible to the caller. |
 | Authentication | Required. |
-| Required permission | Authenticated active membership; only tools eligible for the current organization/action context are shown. |
-| Path/query | Optional `requestId` UUID to evaluate display context; server still authorizes. |
+| Required permission | `approvals:create` and active membership; only enabled simulations for the current organization are shown. |
+| Path/query | None. |
 | Body | None. |
 | Success | `200 OK`, tool identifiers, descriptions, required approval indicator, simulation label; no executable code/secrets. |
 | Errors | `400`, `401`, `403`, `500`. |
 | Validation | Never expose disabled tools or live integrations; listing does not authorize or execute. |
 | Traceability | SRS-FR-007–009, SRS-TOOL-001, SRS-TOOL-005, SRS-TOOL-010; UC-008, UC-009. |
+
+### POST `/api/v1/tool-policies/{toolKey}`
+
+| Contract field | Definition |
+|---|---|
+| Purpose | Append a tenant-scoped enable/disable policy revision for a registered simulation. |
+| Authentication | Required. |
+| Required permission | `tools:configure` and active membership. |
+| Path parameters | `toolKey`; current registry accepts only `simulate.support-diagnostic` v1. |
+| Request body | Exactly `{"enabled":true}` or `{"enabled":false}`. Approval is always required; arbitrary policy flags are rejected. |
+| Success | `201 Created` with the new immutable policy version and its simulation/approval attributes. |
+| Errors | `400`, `401`, `403`, `404` unknown tool, `500`, `503`. |
+| Validation | Policy changes append a version; no tenant role or permission grant is created by this operation. |
+| Traceability | SRS-TOOL-001–006, SRS-AUTHZ-004, SRS-AUD-001–003; UC-008. |
 
 ### POST `/api/v1/tool-executions`
 
@@ -746,10 +861,10 @@ The timestamp values illustrate fields only; they do not prescribe an approval v
 |---|---|
 | Purpose | Request execution of an already approved, unchanged, allow-listed simulated action. |
 | Authentication | Required. |
-| Required permission | Actor authorized for the approved action; execution policy revalidated. |
+| Required permission | `tools:execute` plus authorized support-request visibility; actor and current policy are revalidated. |
 | Path/query | None. |
-| Request body | `approvalId`; optional idempotency header. Never accept arbitrary tool name/parameters to bypass proposal review. |
-| Success | `202 Accepted` if bounded execution is accepted asynchronously, or `200 OK` only for confirmed completed simulation. Implementation mode is open; both must return truthful status. |
+| Request body | `approvalId`; required `Idempotency-Key` header. Never accept arbitrary tool name/parameters to bypass proposal review. |
+| Success | `200 OK` after the synchronous simulation, outcome, and audit event are committed. |
 | Errors | `400`, `401`, `403`, `404`, `409` missing/rejected/expired/changed approval, `429`, `500`, `503`, `504`. |
 | Validation | Revalidate user/org/role, approval expiry and fingerprint, tool/schema, simulation-only status, current policy; persist duplicate guard and audit. No automatic retry after ambiguous timeout. |
 | Traceability | SRS-FR-007–012, SRS-HITL-007–010, SRS-TOOL-002–009, SRS-AUTHZ-008, SRS-ERR-007–009; UC-010. |
@@ -765,11 +880,15 @@ The timestamp values illustrate fields only; they do not prescribe an approval v
   "data": {
     "executionId": "66666666-6666-4666-8666-666666666666",
     "approvalId": "55555555-5555-4555-8555-555555555555",
-    "status": "succeeded",
-    "simulated": true,
+    "status": "completed",
     "result": {
-      "summary": "Simulation completed; no external system was changed."
+      "simulationOnly": true,
+      "toolKey": "simulate.support-diagnostic",
+      "category": "network",
+      "summary": "Simulation suggests checking the approved network troubleshooting guide.",
+      "effect": "No enterprise system was changed."
     },
+    "startedAt": "2026-11-13T08:12:00Z",
     "completedAt": "2026-11-13T08:12:00Z"
   },
   "meta": {
@@ -786,10 +905,10 @@ This success example is valid only after confirmed simulated result, persisted o
 |---|---|
 | Purpose | Retrieve the authoritative stored status/result for a permitted simulated execution. |
 | Authentication | Required. |
-| Required permission | Same organization and permitted support-request/action scope; reviewer/actor policy applies. |
+| Required permission | `approvals:read` and support-request access in the active organization. |
 | Path parameters | `executionId`: UUID. |
 | Query/body | None. |
-| Success | `200 OK`, status `pending`, `started`, `succeeded`, `failed`, or `unknown` as applicable and simulation label. |
+| Success | `200 OK`, persisted status and simulation result where available. `pending`/`running` are transaction-internal in this synchronous implementation. |
 | Errors | `400`, `401`, `403` or concealed `404`, `500`, `503`. |
 | Validation | Return persisted backend result only; never infer success from AI narrative. |
 | Traceability | SRS-FR-011–012, SRS-TOOL-007–009, SRS-AUD-006, SRS-API-001; UC-010. |
@@ -802,12 +921,12 @@ This success example is valid only after confirmed simulated result, persisted o
 |---|---|
 | Purpose | List minimized audit metadata within an authorized review scope. |
 | Authentication | Required. |
-| Required permission | Explicit audit-review permission; organization administrator alone is insufficient. |
-| Query parameters | `limit`, `cursor`, optional `requestId`, `correlationId`, `eventType`, time bounds. All are scoped to the authorized organization. |
+| Required permission | `audit:read`; organization administrator alone is insufficient without this explicit grant. |
+| Query parameters | `limit` (default 50, 1–100); optional context-bound `cursor`. No event-type, outcome, or free-text filters are exposed. |
 | Body | None. |
-| Success | `200 OK`, paginated event summaries. |
-| Errors | `400`, `401`, `403`, concealed `404`, `429`, `500`, `503`. |
-| Validation | Validate UUID/time formats and allowlisted event types; do not leak cross-tenant existence or raw sensitive content. |
+| Success | `200 OK`, a bounded page ordered by `occurredAt` descending and `auditEventId` descending, in the standard `{data, meta.page}` envelope. |
+| Errors | `400` for invalid limits/cursors, `401`, `403`, `500`, `503`. |
+| Validation | Each query is scoped to the active organization. The cursor is bound to the active organization, principal, membership, collection, and fixed filter; it is pagination state, not authorization. Do not leak cross-tenant existence or raw sensitive content. |
 | Traceability | SRS-FR-012, SRS-AUTHZ-007, SRS-TEN-001–002, SRS-AUD-001–007; UC-013. |
 
 ### GET `/api/v1/audit-events/{eventId}`
@@ -816,10 +935,10 @@ This success example is valid only after confirmed simulated result, persisted o
 |---|---|
 | Purpose | Retrieve one authorized audit event's minimized metadata. |
 | Authentication | Required. |
-| Required permission | Explicit audit reviewer with event organization scope. |
+| Required permission | `audit:read` with event organization scope. |
 | Path parameters | `eventId`: UUID. |
 | Query/body | None. |
-| Success | `200 OK`, event type, actor/service, time, organization-safe correlation, outcome, and resource references. |
+| Success | `200 OK`, minimized event type, actor/service, time, organization-safe correlation, outcome, metadata, and resource references. |
 | Errors | `400`, `401`, `403` or concealed `404`, `500`, `503`. |
 | Validation | Exclude credentials, full prompts, full documents, and unnecessary personal data. |
 | Traceability | SRS-AUD-002–007, SRS-ERR-010; UC-013. |
@@ -829,17 +948,18 @@ Example event:
 ```json
 {
   "data": {
-    "eventId": "77777777-7777-4777-8777-777777777777",
-    "eventType": "approval.decision",
-    "actorType": "user",
+    "auditEventId": "77777777-7777-4777-8777-777777777777",
+    "actorKind": "MEMBERSHIP",
+    "actorMembershipId": "99999999-9999-4999-8999-999999999999",
+    "actorIdentityPrincipalId": null,
+    "actorServiceKey": null,
+    "eventType": "approval.approved",
+    "outcome": "success",
     "occurredAt": "2026-11-13T08:10:00Z",
-    "outcome": "approved",
+    "metadata": "{\"status\":\"APPROVED\"}",
     "requestId": "22222222-2222-4222-8222-222222222222",
     "approvalId": "55555555-5555-4555-8555-555555555555",
-    "correlationId": "c0a80123-4567-489a-9abc-123456789abc",
-    "metadata": {
-      "proposalFingerprint": "base64url-digest-reference"
-    }
+    "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
   },
   "meta": {
     "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
@@ -903,87 +1023,81 @@ Example completed result:
 
 ## 22. Internal Spring Boot to FastAPI Contracts
 
-### POST `/internal/v1/workflows:run`
+The Java client and FastAPI endpoint are implemented as a private service boundary. Only Spring Boot may invoke this endpoint. Browser clients call the public Spring Boot analysis route, never FastAPI.
 
-This is a private logical contract, not a public endpoint. The exact private hostname, service identity, authentication, and transport protection remain deployment decisions. No browser, employee, or external caller may invoke it.
+### POST `/internal/v1/analysis`
 
 | Contract field | Definition |
 |---|---|
 | Caller | Spring Boot API only. |
-| Authentication | Private service authentication required by deployment; exact mechanism unresolved. |
-| Required permission | Authenticated Spring Boot service identity under the internal service policy; no browser principal or agent identity can invoke this route directly. |
-| Purpose | Execute one configured, bounded LangGraph workflow for analysis, answer, troubleshooting, or summary. |
-| Path parameters | None. |
-| Query parameters | None. |
-| Request body | `requestId`, `correlationId`, trusted `scope` from backend, task, bounded content, permission-filtered evidence/source refs, deadline, and response schema version. |
-| Success | Synchronous `200 OK` bounded AI result, or documented error. The public API may expose accepted work asynchronously, but no callback is defined. |
-| Errors | `400` invalid envelope, `401/403` internal caller failure, `422` unsupported workflow/output request, `429` internal capacity, `500` processing failure, `503` provider unavailable, `504` deadline exceeded. |
-| Validation | Reject unsupported task/schema, missing correlation/deadline, invalid envelope, or ineligible evidence references. |
-| Security | Spring Boot authorizes operation and resolves identity/tenant; FastAPI validates the caller envelope but does not re-authorize business actions. No tool invocation endpoint; no model-supplied identity/organization/policy; no secrets; content is untrusted. |
+| Authentication | `Authorization: Bearer <AI_SERVICE_TOKEN>`; FastAPI rejects missing/invalid credentials using a constant-time comparison. Spring Boot reads the same high-entropy secret from `AI_SERVICE_TOKEN`; its client permits HTTP only to loopback. Remote service deployments require HTTPS and network restriction configured outside this code. |
+| Purpose | Run one bounded support-answer analysis through the finite LangGraph workflow. Spring Boot owns durable lifecycle and business-state updates. |
+| Path/query | No path parameters or query parameters. |
+| Request body | Required `requestId`, `agentRunId`, `question` (1–12,000 characters), `analysisMode: "support_answer"`, optional `includeTroubleshooting`, and up to 20 `retrievedSources` using the existing Java `KnowledgeRetrievalResult` fields (`documentId`, `chunkId`, `documentKey`, `revision`, `title`, optional `sourceReference`, `chunkNumber`, `content`). |
+| Success | `200 OK` envelope with `data` containing echoed request/run IDs, untrusted `recommendation`, `decisionReason`, `answer`, `suggestions`, and citations restricted to supplied sources; `meta.correlationId` echoes `X-Correlation-ID`. |
+| Errors | `400` invalid envelope or retrieval result, `401` invalid service credential, `413` body too large, `500` internal error, `502` invalid provider output, `503` service/provider unavailable, `504` workflow/provider deadline. Spring maps internal 5xx/invalid responses to safe public API errors. |
+| Correlation | Accept and return `X-Correlation-ID` using the Java-safe `[A-Za-z0-9._:-]{1,128}` format; invalid/missing values are replaced with a generated UUID. `requestId` and `agentRunId` correlate business work but grant no authority. |
+| Security | The payload deliberately contains no organization ID, membership ID, user identity, permission claim, tool instruction, or authorization override. Spring Boot must authorize the request and perform retrieval under the selected membership before forwarding eligible source results. All content and model output remain untrusted. FastAPI does not access MariaDB or invoke tools. |
 | Traceability | SRS-FR-006, SRS-FR-019, SRS-AI-001–009, SRS-API-004–006, SRS-API-009, SRS-ERR-004–006; UC-004–007, UC-012. |
 
 Request example:
 
 ```json
 {
-  "schemaVersion": "1",
   "requestId": "22222222-2222-4222-8222-222222222222",
   "agentRunId": "44444444-4444-4444-8444-444444444444",
-  "correlationId": "c0a80123-4567-489a-9abc-123456789abc",
-  "task": "support_answer",
-  "scope": {
-    "organizationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    "requestingUserId": "11111111-1111-4111-8111-111111111111"
-  },
-  "input": {
-    "ticketDescription": "The VPN client disconnects shortly after connecting."
-  },
-  "eligibleKnowledge": [
+  "analysisMode": "support_answer",
+  "question": "The VPN client disconnects shortly after connecting.",
+  "includeTroubleshooting": true,
+  "retrievedSources": [
     {
-      "chunkId": "88888888-8888-4888-8888-888888888888",
       "documentId": "99999999-9999-4999-8999-999999999999",
-      "sourceTitle": "VPN troubleshooting guide",
+      "chunkId": "88888888-8888-4888-8888-888888888888",
+      "documentKey": "vpn-guide",
+      "revision": 1,
+      "title": "VPN troubleshooting guide",
+      "sourceReference": null,
+      "chunkNumber": 1,
       "content": "Curated demo guidance for checking a supported VPN connection."
     }
-  ],
-  "deadlineAt": "2026-11-13T08:00:10Z",
-  "outputSchemaVersion": "1"
+  ]
 }
 ```
 
-The trusted `scope` is supplied by Spring Boot over its internal contract; it must never be copied from untrusted client or model claims. `eligibleKnowledge` must already be filtered before this call.
+Spring Boot calls its existing `KnowledgeService.retrieve` directly with the active `OrganizationContext`; that service revalidates the membership and `knowledge:retrieve` permission and applies tenant/document visibility filters before returning candidates. Spring sends only those eligible result items to FastAPI. No machine-authenticated retrieval endpoint is added, and Python does not call Java, receive browser cookies, or select an organization. The `retrievedSources` schema and Java adapter preserve document/chunk identifiers for citation checking.
 
 ### FastAPI workflow result / response
 
-There is no AI result callback endpoint in the approved architecture. The initial contract is the response to the internal Spring Boot request. If asynchronous callback delivery is later needed, it requires a new decision and authenticated callback design.
+There is no AI result callback endpoint. The synchronous response is validated by Spring Boot for the request/run IDs, correlation ID, bounded fields, recommendation/reason consistency, and exact citation metadata against the eligible retrieval results. The `agentRunId` was created and persisted by Spring Boot before this request; Java commits the response message, structured result, source links, support outcome, and completed status transactionally after validation.
 
 ```json
 {
-  "schemaVersion": "1",
-  "requestId": "22222222-2222-4222-8222-222222222222",
-  "agentRunId": "44444444-4444-4444-8444-444444444444",
-  "correlationId": "c0a80123-4567-489a-9abc-123456789abc",
-  "workflowStatus": "completed",
-  "recommendation": {
-    "summary": "The request may relate to an unstable network connection.",
-    "facts": [],
-    "suggestions": [
+  "data": {
+    "requestId": "22222222-2222-4222-8222-222222222222",
+    "agentRunId": "44444444-4444-4444-8444-444444444444",
+    "recommendation": "answer",
+    "decisionReason": "supported_information",
+    "answer": "The request may relate to an unstable network connection.",
+    "suggestions": [],
+    "sources": [
       {
-        "text": "Check whether the connection remains stable on another approved network.",
-        "sourceIds": []
+        "documentId": "99999999-9999-4999-8999-999999999999",
+        "chunkId": "88888888-8888-4888-8888-888888888888",
+        "documentKey": "vpn-guide",
+        "revision": 1,
+        "title": "VPN troubleshooting guide",
+        "sourceReference": null,
+        "chunkNumber": 1
       }
-    ],
-    "uncertainty": "No eligible source confirmed a specific VPN configuration."
+    ]
   },
-  "actionProposal": null,
-  "providerMetadata": {
-    "provider": "not-exposed",
-    "model": "not-exposed"
+  "meta": {
+    "correlationId": "c0a80123-4567-489a-9abc-123456789abc"
   }
 }
 ```
 
-`recommendation` and `actionProposal` are untrusted AI outputs. Spring Boot validates schema, supported workflow, source IDs, tool allow-list, actor/organization, and action policy before display or state change. Provider metadata must not expose secrets or require choosing a provider.
+`recommendation`, answer text, and suggestions are untrusted AI outputs. Spring Boot validates the response schema and revalidates every source ID against current authorization before display. The response has no action proposal, authoritative status, identity, permission, or provider-secret fields.
 
 ### Internal error and timeout response
 
@@ -991,7 +1105,7 @@ There is no AI result callback endpoint in the approved architecture. The initia
 {
   "timestamp": "2026-11-13T08:05:00Z",
   "status": 504,
-  "errorCode": "AI_DEADLINE_EXCEEDED",
+  "errorCode": "AI_WORKFLOW_TIMEOUT",
   "message": "The bounded AI workflow did not complete before its deadline.",
   "path": "/api/v1/support-requests/22222222-2222-4222-8222-222222222222/analysis",
   "correlationId": "c0a80123-4567-489a-9abc-123456789abc",
@@ -999,12 +1113,12 @@ There is no AI result callback endpoint in the approved architecture. The initia
 }
 ```
 
-FastAPI must use finite downstream deadlines. A transient, idempotent read may be retried at most once only if remaining end-to-end time permits. Do not retry policy denials, invalid input, or generation to manufacture success. AI failure cannot authorize or execute a tool.
+FastAPI enforces finite workflow/provider deadlines and does not retry generation. Provider secrets, prompt contents, request bodies, and retrieved text are excluded from routine logs. AI failure cannot authorize or execute a tool.
 
 ## 23. Pagination, Filtering and Sorting
 
 - List endpoints use cursor pagination with `limit` bounded to a documented maximum; proposed default is 20 and maximum is 100, subject to implementation agreement.
-- Return `meta.page.nextCursor` as an opaque cursor; it is not a user/tenant authority token and is bound server-side to the caller scope and filters.
+- Return `meta.page.nextCursor` as an opaque cursor; it is not a user/tenant authority token and is validated against the server-resolved organization, principal, membership, resource, and filters. Query authorization and tenant predicates are applied independently of the cursor.
 - Use deterministic server-side ordering, typically newest first (`createdAt`/`occurredAt` descending) with a stable unique-ID tie-breaker.
 - Accept only allowlisted filters and sort fields; reject unknown fields/directions with `400`.
 - Never let `organizationId`, `membershipId`, `identityPrincipalId`, or role query parameters broaden caller scope. Such filters may narrow an already authorized scope only if the operation's policy permits it.
@@ -1021,13 +1135,13 @@ FastAPI must use finite downstream deadlines. A transient, idempotent read may b
 7. Validate source/citation IDs against retrieved, actually eligible sources before presentation.
 8. Reject sensitive unknown request fields such as `organizationId`, `identityPrincipalId`, `membershipId`, `approved`, `policyDecision`, `toolResult`, `providerApiKey`, or `systemPrompt`.
 9. Keep validation errors safe and field-specific without echoing sensitive values.
-10. Request body maximums, per-field lengths, knowledge content limits, and rating scale require documented implementation limits; no unapproved bulk-upload limit is implied.
+10. Support request title and message/body limits are 255 and 12,000 characters respectively; description is limited to 12,000 characters. Other request body maximums, knowledge content limits, and rating scale require separate documented implementation limits; no unapproved bulk-upload limit is implied.
 
 ## 25. Idempotency and Retry Strategy
 
 - Require `Idempotency-Key` for support request creation, analysis initiation, message creation, and tool-execution requests where a client/network retry could duplicate state. Approval decisions should be state-idempotent for the same decision but conflicting repeats return `409`.
-- Store/reconcile idempotency by authenticated actor, organization, operation, key, and canonical request fingerprint. A key replay with a different body returns `409`.
-- Key retention duration and storage are open implementation decisions; idempotency keys are not authorization tokens.
+- Support request and message creation persist SHA-256 key hashes and request fingerprints on their business rows, with uniqueness scoped to organization and authenticated requester/author. A matching replay returns the original resource; a changed payload with the same key returns `409`. Concurrent duplicate inserts may return `409`; retrying the same key after the winning transaction commits resolves to the original resource.
+- Raw idempotency keys are not stored or logged. Support idempotency records are retained with their request/message; separate key expiry/cleanup is not implemented. Idempotency keys are not authorization tokens.
 - Retry transient idempotent reads at most once and only within the remaining end-to-end deadline. Never retry validation failures, authentication failures, authorization/policy denials, or malformed model output.
 - Do not automatically retry non-idempotent simulated execution after an ambiguous timeout unless non-execution is established and duplicate safety is proven. Return `unknown`/failed state and require review as applicable.
 - Idempotency does not replace proposal integrity, approval binding, backend policy, database uniqueness, or audit.
@@ -1062,24 +1176,24 @@ FastAPI must use finite downstream deadlines. A transient, idempotent read may b
 - Keep examples synthetic and free of credentials, real employee details, or actual provider identifiers.
 - Derive contract tests from the reviewed OpenAPI and internal schemas; validate success, validation, tenant denial, policy denial, approval integrity, retries, timeout, and safe failure.
 - Version review and approvals should trace to SRS and Use Case IDs in this document and CI validation; no tooling/package additions are specified here.
-- OpenAPI security scheme must remain abstract until authentication selection. Do not publish a fake bearer/JWT contract as finalized.
+- Public OpenAPI security must describe the implemented OIDC login and server-side session; document the separate FastAPI bearer-token contract only in controlled internal API documentation. Do not present a browser bearer/JWT contract as implemented.
 
 ## 29. API-to-Database Mapping
 
 | API resource/operation | Logical database entities | Important rule |
 |---|---|---|
 | Authentication / profile / memberships | `IdentityPrincipal`, `ExternalIdentity`, `Organization`, `OrganizationMembership`, `Role`, `MembershipRole` | Verified issuer/subject resolution; no password or secret storage; organization/actor context derived server-side. |
-| Support request create/list/detail/update | `SupportRequest`, `OrganizationMembership`, `Organization`, `AuditEvent` | Tenant-owned request; requester is a same-organization membership; only defined transitions may update status. |
-| Request messages | `RequestMessage`, `SupportRequest`, `OrganizationMembership`, `AuditEvent` | Parent and child organization IDs match; author is a membership or null for system/AI; content is untrusted. |
+| Support request create/list/detail/update/assign/close | `SupportRequest`, `OrganizationMembership`, `Organization`, `AuditEvent` | Tenant-owned request; requester and optional assignee are same-organization memberships; only defined transitions may update status. Selected request reads and mutations record minimized audit events. |
+| Request messages | `RequestMessage`, `SupportRequest`, `OrganizationMembership`, `AuditEvent` | Parent and child organization IDs match; author is a membership or null for system/AI; content is untrusted; internal notes require organization-wide read. Selected message operations are audited. |
 | AI analysis / run status / events | `AgentDefinition`, `AgentRun`, `AgentEvent`, `SupportRequest`, `AuditEvent` | Correlated and organization-scoped; only bounded metadata persisted. |
-| Knowledge reads / optional curation | `KnowledgeDocument`, `KnowledgeChunk`, `OrganizationMembership`, `AuditEvent` | Filter by organization and permission before candidate content enters AI context. |
+| Knowledge metadata, ingestion, grants, chunks, retrieval | `KnowledgeDocument`, `KnowledgeChunk`, `KnowledgeDocumentRoleGrant`, `KnowledgeDocumentUserGrant`, `OrganizationMembership`, `Role`, `MessageSource`, `AuditEvent` | Tenant and current document visibility predicates apply before content is returned; operation permission is separately required. AI response citations are persisted through `MessageSource` and revalidated for historical result reads. Selected knowledge operations are audited. |
 | Approval operations | `ApprovalRequest`, `OrganizationMembership`, `ToolDefinition`, `SupportRequest`, `AuditEvent` | Exact proposal, requester/reviewer membership, expiry, fingerprint, and policy context; decision is explicit. |
 | Simulated tools | `ToolDefinition`, `ApprovalRequest`, `ToolExecution`, `AuditEvent` | Approved, revalidated, allow-listed simulation only; uniqueness/transactions prevent duplicate effects. |
 | Audit reads | `AuditEvent` and typed related entities | Explicit reviewer permission; organization filter; minimized metadata. |
-| Support request summary and operations reporting | `SupportRequest`, `AgentRun`, `AgentEvent`, `AuditEvent`, optional `ResponseFeedback` | Summary is AI-generated; analytics are scoped/minimized; no standalone analytics product. |
+| Future support summary and operations reporting | `SupportRequest`, `AgentRun`, `AgentEvent`, `AuditEvent`, optional `ResponseFeedback` | Not implemented in this milestone; future summaries/analytics must be scoped and minimized. |
 | Optional feedback | `ResponseFeedback`, `RequestMessage`, `SupportRequest`, `AgentRun`, `OrganizationMembership` | MVP-Should; no authorization effect. |
 
-MariaDB 10.11.16 is the relational source of truth. Knowledge Agent retrieval is not selected; any search service is subordinate to backend authorization and must return only currently eligible candidate content. MariaDB JSON fields follow the Database ER document's bounded schemas and secret-exclusion rules.
+MariaDB 10.11.16 is the relational source of truth. The current backend provides bounded relational phrase matching; long-term Knowledge Agent retrieval remains unselected. Any future search service is subordinate to backend authorization and must return only currently eligible candidate content. MariaDB JSON fields follow the Database ER document's bounded schemas and secret-exclusion rules.
 
 ## 30. API Traceability Matrix
 
@@ -1190,13 +1304,13 @@ These are illustrative JSON representations for contracts whose request/response
 **GET `/api/v1/audit-events`**
 
 ```json
-{"data":[{"eventId":"77777777-7777-4777-8777-777777777777","eventType":"approval.decision","occurredAt":"2026-11-13T08:10:00Z","outcome":"approved","requestId":"22222222-2222-4222-8222-222222222222","correlationId":"c0a80123-4567-489a-9abc-123456789abc"}],"meta":{"correlationId":"c0a80123-4567-489a-9abc-123456789abc","page":{"limit":20,"nextCursor":null}}}
+{"data":[{"auditEventId":"77777777-7777-4777-8777-777777777777","actorKind":"MEMBERSHIP","actorMembershipId":"99999999-9999-4999-8999-999999999999","actorIdentityPrincipalId":null,"actorServiceKey":null,"eventType":"approval.approved","outcome":"success","correlationId":"c0a80123-4567-489a-9abc-123456789abc","occurredAt":"2026-11-13T08:10:00Z","metadata":"{\"status\":\"APPROVED\"}","requestId":"22222222-2222-4222-8222-222222222222","agentRunId":null,"agentDefinitionId":null,"configVersion":null,"resourceIdentityPrincipalId":null,"membershipRoleId":null,"rolePermissionId":null,"documentId":null,"chunkId":null,"documentRoleGrantId":null,"documentUserGrantId":null,"toolDefinitionId":null,"policyVersion":null,"approvalId":"55555555-5555-4555-8555-555555555555","executionId":null,"executionAttemptNumber":null}],"meta":{"correlationId":"c0a80123-4567-489a-9abc-123456789abc","page":{"limit":20,"nextCursor":null}}}
 ```
 
 **GET `/api/v1/audit-events/{eventId}`**
 
 ```json
-{"data":{"eventId":"77777777-7777-4777-8777-777777777777","eventType":"approval.decision","actorKind":"MEMBERSHIP","occurredAt":"2026-11-13T08:10:00Z","outcome":"approved","requestId":"22222222-2222-4222-8222-222222222222","approvalId":"55555555-5555-4555-8555-555555555555","correlationId":"c0a80123-4567-489a-9abc-123456789abc","metadata":{}},"meta":{"correlationId":"c0a80123-4567-489a-9abc-123456789abc"}}
+{"data":{"auditEventId":"77777777-7777-4777-8777-777777777777","actorKind":"MEMBERSHIP","actorMembershipId":"99999999-9999-4999-8999-999999999999","actorIdentityPrincipalId":null,"actorServiceKey":null,"eventType":"approval.approved","outcome":"success","correlationId":"c0a80123-4567-489a-9abc-123456789abc","occurredAt":"2026-11-13T08:10:00Z","metadata":"{\"status\":\"APPROVED\"}","requestId":"22222222-2222-4222-8222-222222222222","agentRunId":null,"agentDefinitionId":null,"configVersion":null,"resourceIdentityPrincipalId":null,"membershipRoleId":null,"rolePermissionId":null,"documentId":null,"chunkId":null,"documentRoleGrantId":null,"documentUserGrantId":null,"toolDefinitionId":null,"policyVersion":null,"approvalId":"55555555-5555-4555-8555-555555555555","executionId":null,"executionAttemptNumber":null},"meta":{"correlationId":"c0a80123-4567-489a-9abc-123456789abc"}}
 ```
 
 **GET `/api/v1/reports/operations`**
@@ -1209,18 +1323,32 @@ The analytics example is illustrative only; any reported metric requires a docum
 
 ## 31. Open API Decisions
 
-1. Authentication protocol, identity provider, demo credential shape, bearer/cookie/session mechanism, issuer/claims, logout semantics, and token/session lifecycle.
-2. Public/internal hostnames, HTTPS termination, gateway/routing, FastAPI service identity, internal authentication, and transport protection.
+1. OIDC provider selection/configuration, deployment callback and TLS topology, secret rotation, MFA expectations, session operations, and role/permission administration. Context selection is implemented through server-validated memberships; a client-controlled organization ID is not an authorization mechanism.
+2. Remote public/internal hostnames, HTTPS termination, gateway/routing, private networking, service-token rotation, and operational transport protection. The internal bearer-token contract and Java caller are implemented; HTTP is restricted to loopback and optional HTTPS trust-certificate configuration is available.
 3. Exact endpoint naming/versioning approval, content negotiation, ETag/conditional update strategy, and correlation-ID format.
-4. Whether support request analysis and summary are synchronous or asynchronous, and if asynchronous, the implementation mechanism. No callback endpoint or message broker is currently defined.
-5. Initial/processing support request and agent status vocabulary, while preserving required user-visible outcomes.
+4. Asynchronous execution, background recovery, public lifecycle-event access, and message-broker/callback patterns. Durable synchronous AgentRun/result persistence, status lookup, bounded retry, and request-triggered stale-run recovery are implemented; no callback endpoint or message broker is defined.
+5. The initial/processing support request and agent status vocabulary is implemented. Further status transitions for approval/tool workflows remain unselected.
 6. Exact request/response schema versions, field-size limits, pagination cursor implementation, and error-code catalog.
-7. Rate-limit quotas, request-size limits, idempotency-key retention, and per-service timeout values; answer-only deadline remains bounded by the SRS maximum of 10 seconds.
-8. LLM provider/model and provider data terms. No provider is selected, no provider-specific public fields are exposed, and non-synthetic organizational data requires review.
+7. Rate-limit quotas, request-size limits, idempotency-key retention, and timeout overrides. Defaults are bounded within the SRS 10-second answer-path target; consolidated end-to-end measurement remains pending.
+8. LLM model selection and provider data terms. The optional OpenAI adapter is configured only through private environment/secrets; no provider-specific public fields are exposed, and non-synthetic organizational data requires review.
 9. Whether optional organization-level knowledge/role/action administration and `ResponseFeedback` are enabled. `ResponseFeedback` remains MVP-Should; binary upload/bulk ingestion is not defined.
 10. Tool execution response mode (synchronous `200` or asynchronous `202`) and recovery for ambiguous simulation outcomes.
-11. Exact RBAC role names, permissions, audit review policy, privacy thresholds, and external observability integration.
+11. Exact RBAC role names, permission grants, audit read/review policy, privacy thresholds, and external observability integration. Selected tenant audit reads and lifecycle writes exist; membership/RBAC mutation audit paths and a platform audit-read API do not.
 12. Retention and deletion policies for API records and provider-bound content, to be resolved before real employee data is processed.
-13. How a principal with memberships in multiple organizations selects or switches the trusted current organization context. No client-controlled organization or membership-switching mechanism is currently specified.
 
 Decisions must remain consistent with the approved PRD, SRS, threat model, architecture, sequence diagrams, and database model. None may create a direct AI authorization path, remove required human approval, or introduce live integrations into the MVP.
+
+## 32. Milestone 11 Implemented Endpoint Inventory
+
+The following additive endpoints are implemented in the current Java controllers. They use the common `{data, meta}` envelope; paginated endpoints return `meta.page.limit` and `meta.page.nextCursor`. Query `limit` is 1–100 (default 20) and cursors are opaque. All tenant scope is resolved from the authenticated server-side organization context. Effective permissions only guide presentation; every operation remains independently authorized by Java.
+
+| Method and path | Request / response | Authorization and data boundary |
+|---|---|---|
+| `GET /api/v1/permissions` | No body. Returns `{organizationId, membershipId, permissions: string[]}`. | Active server-resolved context; returns only effective permission codes for that membership in the selected organization. |
+| `GET /api/v1/organization-memberships?limit=&cursor=` | No body. Returns a page of `{membershipId, status: "ACTIVE", activatedAt}`. | Requires organization-scoped support-request read and assignment permissions. Includes active memberships only; omits principal/provider identifiers and contact details. |
+| `GET /api/v1/support-requests/{requestId}/analysis-results?limit=&cursor=` | No body. Returns persisted `AgentRunOutcome` records, including run/configuration IDs, outcome, response-message ID, and timestamps. | Requires request visibility. Results come from persisted completed runs; citation metadata is rechecked against current document/chunk visibility and only persisted message-source links are eligible. This is not a new analysis invocation. |
+| `GET /api/v1/knowledge/documents/{documentId}/user-grants?limit=&cursor=` | No body. Returns a page of grant summaries with grant type, target ID/status, grant status, and grant/revocation actor/timestamps. | Requires `knowledge:access:manage`; document and grant are scoped to the current organization. |
+| `GET /api/v1/knowledge/documents/{documentId}/role-grants?limit=&cursor=` | Same grant-summary shape. | Requires `knowledge:access:manage`; role and document are scoped to the current organization. |
+| `GET /api/v1/tool-executions?limit=&cursor=` | No body. Returns execution summaries with safe simulation result, request/run/configuration, tool/policy version, executing membership, and correlation ID. | Requires `approvals:read` and organization-wide support-request read. Does not expose raw tool arguments or internal failure details. |
+
+These endpoints introduce no new database entities or schema requirements. Proposed migrations V1–V6 remain unapplied; no V7 migration is proposed for this milestone. The remaining contracts in this document include planned/illustrative operations (notably general reporting and public audit-event reads) and must not be interpreted as implemented solely because a section describes them.

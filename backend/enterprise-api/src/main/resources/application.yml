@@ -15,9 +15,33 @@ spring:
         jdbc:
           time_zone: UTC
 
+server:
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      timeout: ${SESSION_TIMEOUT:30m}
+      cookie:
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:true}
+        same-site: ${SESSION_COOKIE_SAME_SITE:lax}
+
 enterprise:
   api:
     version: v1
+  ai:
+    enabled: ${AI_SERVICE_ENABLED:false}
+    base-url: ${AI_SERVICE_URL:http://127.0.0.1:8090}
+    token: ${AI_SERVICE_TOKEN:}
+    connect-timeout: ${AI_SERVICE_CONNECT_TIMEOUT:1s}
+    read-timeout: ${AI_SERVICE_READ_TIMEOUT:9s}
+    max-retries: ${AI_SERVICE_MAX_RETRIES:1}
+    trust-certificate-path: ${AI_SERVICE_TRUST_CERT:}
+  security:
+    oidc:
+      enabled: ${OIDC_ENABLED:false}
+      issuer-uri: ${OIDC_ISSUER_URI:}
+      client-id: ${OIDC_CLIENT_ID:}
+      client-secret: ${OIDC_CLIENT_SECRET:}
 
 management:
   endpoints:
@@ -28,6 +52,13 @@ management:
     health:
       show-details: never
       show-components: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
 
 logging:
   level:

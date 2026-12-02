@@ -57,7 +57,11 @@ public class IdentityPrincipal extends AuditedUuidEntity {
 	public void transitionTo(IdentityPrincipalStatus target, Instant at) {
 		Objects.requireNonNull(target, "Target status is required.");
 		Objects.requireNonNull(at, "Transition time is required.");
-		if (status == target || (status == IdentityPrincipalStatus.DISABLED && target != IdentityPrincipalStatus.ACTIVE)) {
+		boolean allowed = switch (status) {
+			case ACTIVE -> target == IdentityPrincipalStatus.DISABLED;
+			case DISABLED -> target == IdentityPrincipalStatus.ACTIVE;
+		};
+		if (!allowed) {
 			throw new IllegalStateException("Identity principal status transition is not permitted.");
 		}
 		status = target;

@@ -1,30 +1,31 @@
 package com.autonomousenterprise.api.metadata;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.autonomousenterprise.api.correlation.CorrelationIdFilter;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.autonomousenterprise.api.correlation.CorrelationIdFilter;
+import com.autonomousenterprise.api.logging.ApiRequestLoggingFilter;
 import java.util.Map;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.slf4j.LoggerFactory;
-import com.autonomousenterprise.api.logging.ApiRequestLoggingFilter;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -102,6 +103,7 @@ class ApiMetadataControllerTests {
 	@Test
 	void apiErrorResponseIncludesSecurityAndCorrelationHeaders() throws Exception {
 		MvcResult result = mockMvc.perform(post("/api/v1/meta?token=query-secret")
+						.with(csrf())
 						.content("password=body-secret"))
 				.andExpect(status().isMethodNotAllowed())
 				.andExpect(jsonPath("$.errorCode").value("METHOD_NOT_ALLOWED"))
@@ -137,10 +139,8 @@ class ApiMetadataControllerTests {
 		mockMvc.perform(get("/actuator/health"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("UP"))
-				.andExpect(header().doesNotExist("X-Content-Type-Options"))
-				.andExpect(header().doesNotExist("X-Frame-Options"))
-				.andExpect(header().doesNotExist("Referrer-Policy"))
-				.andExpect(header().doesNotExist("Permissions-Policy"));
+				.andExpect(header().string("X-Content-Type-Options", "nosniff"))
+				.andExpect(header().string("X-Frame-Options", "DENY"));
 		assertThat(logAppender.list).isEmpty();
 	}
 

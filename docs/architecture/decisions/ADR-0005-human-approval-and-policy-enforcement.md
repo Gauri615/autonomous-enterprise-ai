@@ -8,7 +8,7 @@
 
 ## Context
 
-The PRD and SRS require deterministic backend authorization and explicit human approval before every enabled MVP simulated action. The System Architecture and API Contracts place policy and approval state in Spring Boot. Approval duration, identity/session details, and parts of approval governance remain open in the implementation readiness plan.
+The PRD and SRS require deterministic backend authorization and explicit human approval before every enabled MVP simulated action. The System Architecture and API Contracts place policy and approval state in Spring Boot. Approval duration, identity/session details, and parts of approval governance remain open in the implementation readiness plan. Java approval APIs, persistence mappings, exact run/config/policy provenance, decision auditing, and lazy expiry handling now exist in code and proposed V6. The code uses a 15-minute default; this is not an approved policy and is not runtime-verified.
 
 ## Problem Statement
 
@@ -24,7 +24,7 @@ The following are established project constraints:
 - Approval is necessary but does not override current backend policy.
 - Sensitive decisions and outcomes must be auditable, and failures must not be reported as success.
 
-**This ADR remains Proposed** because the numerical approval validity period, detailed invalidation/configuration ownership, and final identity/reviewer model have not been approved. These must be resolved before approval-bearing actions are enabled. This decision does not choose authentication/session mechanics.
+**This ADR remains Proposed** because the 15-minute implementation default has not been approved, detailed invalidation/configuration ownership and the final identity/reviewer model have not been approved, and code/schema behavior has not been verified. Resolve these before approval-bearing actions are enabled. This decision does not choose authentication/session mechanics.
 
 ## Alternatives Considered
 
@@ -42,7 +42,7 @@ This control model preserves human oversight without delegating authorization to
 - Approval UI must show exact action, target/context, parameters, expected effect, and simulation status.
 - The backend must persist proposal integrity, reviewer, decision, time, expiry, and execution outcome with appropriate consistency.
 - Approval actions require authorization at read/decision time and policy revalidation immediately before execution.
-- Do not enable action-bearing workflows until High readiness gates AR-H-01 and AR-H-02 are resolved and implementation tests pass.
+- Do not enable action-bearing workflows until High readiness gates AR-H-01 and AR-H-02 are resolved, tenant policy/role grants are authorized, and implementation tests and MariaDB verification pass.
 
 ## Security Implications
 

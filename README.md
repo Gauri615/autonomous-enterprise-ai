@@ -35,27 +35,28 @@ Java + Spring Boot business API
   +---- bounded internal API ----> Python + FastAPI AI service
                                      |
                                      +--> LangGraph workflows
-                                     +--> LLM provider (undecided)
-                                     +--> Knowledge retrieval (undecided)
+                                     +--> OpenAI adapter (disabled by default)
+                                     +--> prefiltered Java retrieval context
 ```
 
-Spring Boot is the authoritative business and authorization boundary. The AI service may recommend or propose; it cannot grant access, approve actions, or directly execute tools. Knowledge retrieval remains a separate unresolved decision.
+Spring Boot is the authoritative business and authorization boundary. Its synchronous support-analysis route retrieves knowledge under the user's active membership and sends only permission-filtered results to the bearer-protected FastAPI/LangGraph service. An optional OpenAI adapter is available but disabled by default. The AI service cannot grant access, approve actions, or directly execute tools. Long-term semantic/vector retrieval remains unresolved.
 
 ## Approved Technology Stack
 
 | Area | Technology / status |
 |---|---|
 | Frontend | React, TypeScript, Tailwind CSS |
-| Business backend | Java 21+, Spring Boot, Spring Security, Spring Data JPA/Hibernate, Maven |
+| Business backend | Java 25, Spring Boot 4.1.2, Spring Security, Spring Data JPA/Hibernate, Maven |
 | AI service | Python, FastAPI |
 | Agent orchestration | LangGraph |
 | Primary database | MariaDB 10.11.16 |
 | Local database environment | XAMPP; phpMyAdmin for management |
 | Database name | `autonomous_enterprise_ai` |
-| Vector retrieval | Unresolved; no technology selected |
-| LLM provider | Unresolved |
+| Initial knowledge retrieval | Permission-filtered relational phrase matching in Spring Boot |
+| Long-term vector retrieval | Unresolved; no technology selected |
+| LLM provider | Optional OpenAI adapter; deployment approval/data review still required |
 | Redis | Optional; not currently required |
-| Docker | Deferred; not required for initial local development |
+| Docker Compose | Optional, unverified evaluation packaging; not required for local development and not production-ready |
 
 For database environment and verification details, see [Database Setup](docs/architecture/DATABASE_SETUP.md).
 
@@ -71,26 +72,23 @@ For database environment and verification details, see [Database Setup](docs/arc
 
 ## Current Development Status
 
-The project is entering the **Development Foundation** phase. Product, requirements, architecture, security, API, database, and readiness documentation exists. This initial structure does not initialize application projects or implement application code.
+The controlled AI support workflow, approval/simulated-tool framework, and React/TypeScript frontend are implemented in source. Milestone 11 adds tenant-scoped permission/member/history reads, correlation propagation, optional Java-to-Python TLS, health probes, and container packaging. These changes have not been built or runtime-verified. Proposed migrations V1–V6 remain unapplied; the additions require no schema change and no V7 is proposed.
 
-Architecture readiness is conditional: protected workflows and simulated actions remain gated by unresolved identity, lifecycle, tenant-scope, approval, and operational decisions. Real-data or shared deployment is not approved. Production readiness, compliance, and security certification are not claimed.
+Architecture readiness is conditional: OIDC, AI provider, tenant grants, and simulated actions require configuration/governance decisions. Membership/RBAC mutation APIs and platform audit reads are absent, so their corresponding audit coverage is not claimed. Real-data or shared deployment is not approved. Production readiness, compliance, and security certification are not claimed.
 
 ## Planned Development Phases
 
 The phases follow the [Implementation Readiness Plan](docs/architecture/IMPLEMENTATION_READINESS_PLAN.md); they are dependency stages, not calendar commitments:
 
-0. Resolve readiness decisions and align contracts.
-1. Establish the local foundation, project scaffolding, synthetic fixtures, and test harness.
-2. Implement identity, authorization, request lifecycle, and relational persistence.
-3. Add bounded AI workflows and permission-aware retrieval after the retrieval decision is resolved.
-4. Add audit and operational review.
-5. Add human approval and simulated tools only after their gates are approved and verified.
-6. Demonstrate the controlled prototype within the approved scope.
-7. Consider real-data/shared deployment only after separate approvals and evidence.
+0. Consolidate tests/builds and validate the frontend/backend/AI integration.
+1. Review V1–V6 and validate migrations against an isolated MariaDB 10.11.16 instance only after separate authorization; no migrations have been applied.
+2. Resolve OIDC/provider, tenant policy/grant, audit governance, secrets, egress, backup/restore, and operational decisions.
+3. Validate optional deployment packaging in an isolated environment; it does not replace XAMPP local development.
+4. Consider shared or real-data deployment only after separate approvals, threat review, and operational evidence.
 
 ## Local Development Setup Status
 
 MariaDB 10.11.16 through XAMPP is the selected local database setup, with phpMyAdmin as the management interface. The user reports that `autonomous_enterprise_ai` has been created and that the verification query was executed; its output was not provided, so the observed server version, selected database, table list, and schema have not been independently verified.
 
-`localhost` is the provided host. Port `3306` is default/expected but remains unverified. The database username, credentials, application connection string, installed XAMPP version, and application connectivity are not recorded here. Do not put secrets in documentation or source control. Docker is not required for this phase, and Redis is not currently required.
+`localhost` is the provided host. Port `3306` is default/expected but remains unverified. The database username, credentials, application connection string, installed XAMPP version, and application connectivity are not recorded here. Do not put secrets in documentation or source control. Docker is optional and unverified; XAMPP remains the local database setup, and Redis is not currently required. See the [deployment guide](deployment/DEPLOYMENT_GUIDE.md), [operations runbook](deployment/RUNBOOK.md), and [backup/restore guide](deployment/BACKUP_RESTORE.md) for the optional Compose package and its limitations.
 

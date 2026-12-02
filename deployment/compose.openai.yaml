@@ -1,0 +1,14 @@
+services:
+  ai-service:
+    environment:
+      LLM_PROVIDER: openai
+      LLM_API_KEY_FILE: /run/secrets/llm-api-key
+    secrets:
+      - source: llm_api_key
+        target: llm-api-key
+    networks:
+      - outbound
+
+secrets:
+  llm_api_key:
+    file: ${LLM_API_KEY_FILE:?Set LLM_API_KEY_FILE}

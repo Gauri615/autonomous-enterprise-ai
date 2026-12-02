@@ -8,10 +8,10 @@
 | Relational target | MariaDB 10.11.16 |
 | Local development target | XAMPP, database `autonomous_enterprise_ai`, phpMyAdmin |
 | Backend | Java 25, Spring Boot 4.1.2, Spring Data JPA/Hibernate |
-| Persistence implementation | Organization, IdentityPrincipal, ExternalIdentity, OrganizationMembership only |
-| Migration status | V1 file is present and committed; application to MariaDB is not verified and was not performed in this task |
+| Persistence implementation | Identity, tenant RBAC, support request/message, knowledge, durable agent, approval, simulated-tool, and audit entities/repositories |
+| Migration status | V1–V6 files are present; none has been applied to MariaDB or runtime-verified |
 
-This architecture describes the canonical logical model and its implementation boundary. The canonical reconciliation controls entity definitions and approved first-slice choices. This document does not claim that every logical entity, constraint, grant, or workflow is implemented or exists in the database. The current XAMPP server version, page size, SQL modes, database contents, and connection health have not been verified in this task.
+This architecture describes the canonical logical model and its implementation boundary. The canonical reconciliation controls entity definitions and approved first-slice choices. Durable support-agent, approval, simulated-tool, and audit code plus proposed V5/V6 schemas now exist, but no migration has been applied or runtime-verified. The 15-minute approval lifetime and sole static simulation are code defaults pending governance approval; no tenant tool policy or role/grant is seeded. This document does not claim that every logical entity, constraint, grant, or workflow is verified or exists in the database. The current XAMPP server version, page size, SQL modes, database contents, and connection health have not been verified in this task.
 
 Spring Boot remains authoritative for trusted identity, authorization, tenant scope, workflow state, approvals, and simulated actions. Keep `spring.jpa.hibernate.ddl-auto: none`. Flyway is configured only as an explicitly invoked Maven plugin; it is absent from application runtime dependencies and does not migrate at application startup.
 
@@ -27,7 +27,7 @@ The logical inventory comprises:
 - **Audit:** `AuditEvent`.
 - **Optional:** `ResponseFeedback`, `EvaluationRun`, and `EvaluationResult`; these are outside required MVP persistence.
 
-Only the first four organization/identity entities have persistence code and repositories. Their H2-backed tests and opt-in MariaDB integration tests are present. The single V1 migration creates the four tables `organizations`, `identity_principals`, `external_identities`, and `organization_memberships`. The migration file is not proof of an applied migration or live schema. No second identity-migration sequence is intended.
+Identity persistence, tenant RBAC persistence, support request/message persistence, knowledge, durable support-agent, approval, simulated-tool, and audit persistence have application entities and repositories. V1–V5 define the earlier identity-to-agent schemas; proposed V6 adds tool definitions/policies, approval/execution/attempt tables, typed audit resource links, and six permission-catalog entries. V1–V6 are unapplied; none proves that a live schema exists. V5 seeds the platform-controlled `it-support` definition and V6 seeds only one global simulated diagnostic tool; neither seeds tenant configuration/policy, roles, or role grants. No second identity-migration sequence is intended.
 
 The previous `User`/`AppUser`, `UserRole`, `Ticket`/`TicketComment`, and generic `Feedback` names are superseded logical-model terminology, not authoritative entities. Their historical appearance in source documents does not change the canonical model.
 
@@ -35,7 +35,7 @@ The previous `User`/`AppUser`, `UserRole`, `Ticket`/`TicketComment`, and generic
 
 `IdentityPrincipal` is a global platform identity, independent of organizations and identity providers. A principal may link multiple `ExternalIdentity` rows and have membership episodes in multiple organizations. `ExternalIdentity` binds a verified provider issuer/subject pair to one immutable principal; it is not an organization-local login row.
 
-`OrganizationMembership` connects one principal to one organization as a retained lifecycle episode. Tenant actors in business data are memberships, not global principal IDs. This includes requesters, human message authors, curators, grant recipients/grantors/revokers, configuration actors, approval requesters/reviewers, execution actors, and optional feedback/evaluation actors. Every such reference pairs `organization_id` with `membership_id`.
+`OrganizationMembership` connects one principal to one organization as a retained lifecycle episode. Tenant actors in business data are memberships, not global principal IDs. This includes requesters and assignees, human message authors, curators, grant recipients/grantors/revokers, configuration actors, approval requesters/reviewers, execution actors, and optional feedback/evaluation actors. Every such reference pairs `organization_id` with `membership_id`.
 
 The first-slice lifecycle rules are selected:
 
@@ -74,13 +74,13 @@ generated_live_principal_id BINARY(16)
 
 The unique key `(organization_id, generated_live_principal_id)` allows multiple historical REVOKED episodes while limiting a principal to one non-revoked episode per organization. This expression and uniqueness key are in V1; MariaDB generated-column and concurrent-insert behavior remains unverified.
 
-Global `PermissionCatalog`, `AgentDefinition`, and `ToolDefinition` remain separate from organization-scoped grants, configuration, and policy. Do not mix global and tenant definitions in one nullable-`organization_id` catalog entity. The recommended versioned-catalog/configuration behavior and exact constraints for entities beyond V1 remain logical design, not implemented schema.
+Global `PermissionCatalog`, `AgentDefinition`, and `ToolDefinition` remain separate from organization-scoped grants, configuration, and policy. Do not mix global and tenant definitions in one nullable-`organization_id` catalog entity. V5 proposes a global `AgentDefinition` and immutable tenant configuration revisions; V6 proposes a global tool catalog with immutable tenant policy revisions. Both remain unapplied and unverified.
 
 ## 6. Canonical Business Relationships
 
 - **RBAC:** `Role` belongs to an organization. `MembershipRole` links an organization membership to a same-organization role as a grant episode. `RolePermission` links a same-organization role to a global permission key. Grant/revoke history uses stable IDs, actors, and timestamps; re-grant creates a new episode.
-- **Support:** `SupportRequest` is the tenant-owned internal IT request and authoritative outcome. It references a requester membership in the same organization. `RequestMessage` belongs to the same-organization request and has an optional same-organization membership author for system/AI messages.
-- **Knowledge:** Tenant-owned `KnowledgeDocument` references optional same-organization curator membership. `KnowledgeChunk` references its document within the same tenant. Role and membership access use separate historical grant entities. `MessageSource` relates a message to eligible chunks with tenant-aware keys.
+- **Support:** `SupportRequest` is the tenant-owned internal IT request and authoritative outcome. It references required requester and optional assignee memberships in the same organization. `RequestMessage` belongs to the same-organization request and has an optional same-organization membership author for system/AI messages; messages are append-only. V3 is proposed and unapplied.
+- **Knowledge:** Tenant-owned `KnowledgeDocument` references optional same-organization curator membership. `KnowledgeChunk` references its document within the same tenant. Organization-wide or restricted visibility is enforced with active role/membership grants and explicit read/retrieval permissions. `MessageSource` relates a message to eligible chunks with tenant-aware keys. Plain-text ingestion atomically stores chunks and activates the document; archived content is unavailable.
 - **Agents:** A platform `AgentDefinition` is distinct from each organization's `OrganizationAgentConfig`. A tenant `AgentRun` references the exact `(organization_id, agent_definition_id, config_version)` configuration, request, and requesting membership. `AgentEvent` is an ordered child of the run.
 - **Tools and approvals:** A platform `ToolDefinition` is distinct from `OrganizationToolPolicy`. `ApprovalRequest` references an exact tenant policy version, same-tenant request and requester/reviewer memberships, and optional exact run provenance. `ToolExecution` binds to the same approval, request, tool and policy version; unique `(organization_id, approval_id)` permits at most one logical execution. `ToolExecutionAttempt` records each attempt separately.
 - **Audit:** `AuditEvent` is tenant- or platform-scoped, with actor-kind-specific identity references and optional typed resource/grant references. The full actor matrix is in the canonical reconciliation and ER document.
@@ -98,7 +98,7 @@ Global `PermissionCatalog`, `AgentDefinition`, and `ToolDefinition` remain separ
 
 ## 8. Knowledge Retrieval
 
-The retrieval choice remains unresolved. ADR-0008 considers a separate vector database, an external managed vector-search service, and a temporary non-vector approach. This architecture selects no vector store, embedding schema, or search index.
+The current backend implements bounded relational phrase matching for the small curated corpus. Candidate queries apply organization, document lifecycle, access mode, active membership/role grants, and operation permission before projecting content. Phrase ranking is not authorization. This implementation sits behind the replaceable Spring service boundary; it does not select a long-term retrieval product. ADR-0008's vector database, managed vector-search service, and broader non-vector alternatives remain unevaluated. No vector store, embedding schema, embedding provider, or vector index is implemented.
 
 Preserve relational document/chunk identifiers, organization, lifecycle, access rules, and citations irrespective of retrieval implementation. Filter by current organization and user permissions before returning any candidate text to the AI service/model. Validate each citation against eligible relational rows. Similarity or lexical rank is ranking only, not authorization or factual proof.
 
@@ -106,7 +106,7 @@ Preserve relational document/chunk identifiers, organization, lifecycle, access 
 
 No live enterprise action is authorized. Every enabled MVP action must remain a bounded simulation requiring human approval. Before approval and again immediately before each simulated effect, the backend must revalidate current actor and organization, membership/permission, exact request/run/policy/tool, proposal binding, approval state/expiry, and tool schema/status.
 
-The logical model recommends one-time, expiring, proposal-bound approvals and immutable versioned tenant tool policy. Expiry duration, self-approval policy, fingerprint canonicalization, exact tool catalog, invalidation, idempotency, and ambiguous-outcome recovery remain unresolved. Never report success for an unconfirmed outcome or required audit failure; never blindly retry an ambiguous attempt.
+The logical model and Java code use one-time, expiring, proposal-bound approvals and immutable versioned tenant tool policy. The 15-minute expiry and one static tool are implementation defaults, not approved governance. Self-approval policy, fingerprint canonicalization, catalog ownership, invalidation, idempotency retention, and enablement remain subject to review. The synchronous local simulator has no external ambiguous outcome. Never report success for an unconfirmed result or required audit failure.
 
 ## 10. Audit and Actor Scope
 
@@ -122,25 +122,25 @@ Implement the matrix in deterministic application validation; do not imply that 
 
 ## 11. Transactions and Consistency
 
-These are future workflow requirements, not implemented transaction boundaries:
+Support request creation, assignment, allowed status transitions, message creation, and idempotent retries are transactional in the backend. Knowledge registration, content chunking, chunk persistence, content hashing, and draft-to-active transition are atomic; access-grant/revocation episodes are persisted with actor and time attribution. The remaining cross-entity workflow requirements are future implementation gates:
 
-1. Commit authoritative request creation, initial message, and required audit evidence consistently before reporting success.
+1. Add required `AuditEvent` persistence and attribution for support status/assignment changes before enabling audit-dependent workflows.
 2. Pin each run to the request and exact tenant agent-configuration revision; keep provider calls outside long-running database transactions.
-3. Persist response and validated source links consistently; revalidate access on later reads.
+3. Persist AI response, structured result, and validated source links consistently; revalidate current authorization before replaying or displaying the response. The Java workflow implements this contract with `AgentRun.result_metadata`, `result_message_id`, and `MessageSource`; V5 proposes the associated same-tenant composite constraints, but they remain unapplied.
 4. Bind approval decision to the exact proposal and policy revision; use tested locking/versioning for races.
 5. Commit execution/attempt-start state before the simulated call, then persist outcome and required audit. Report unknown when outcome is ambiguous; do not automatically retry.
-6. Select idempotency scope, transaction isolation, failure recovery, and audit-failure behavior before implementing these entities.
+6. The support-agent workflow uses an actor/organization-scoped idempotency-key hash and fingerprint, at most two attempts, and request-triggered recovery of a run older than 30 seconds. A background worker and idempotency cleanup/retention policy are not implemented or selected.
 
 ## 12. Indexing and Integrity
 
-V1 contains the keys and indexes for the four implemented entities. The rest are logical requirements or candidates, not a physical index specification:
+V1 contains identity keys/indexes, V2 contains RBAC keys/indexes, V3 contains support request/message keys and cursor indexes, V4 contains knowledge keys and indexes, and proposed V5 contains agent/config/run/event/audit keys and tenant-safe composite references. None has been applied or tested against MariaDB:
 
 - Preserve tenant alternate keys and composite FK support indexes.
 - Tenant access indexes should generally lead with `organization_id`; validate additional status/time, reverse-lookup, and correlation indexes using representative queries.
 - Keep full unique identity values without prefixes or hashes. The issuer/subject calculation fits documented page-size limits; verify on the actual test target.
 - Do not assume partial-index behavior. An at-most-one-active historical grant strategy outside membership remains to be selected and tested.
 - Verify nullable composite-FK checks and key/index compatibility against MariaDB 10.11.16.
-- No checks, indexes, or constraints beyond V1 should be described as implemented until a migration and its runtime tests exist.
+- No checks, indexes, or constraints beyond the unapplied migration files should be described as present in MariaDB until migrations and target runtime tests exist.
 
 ## 13. Retention and Deletion
 
@@ -151,7 +151,7 @@ Before real organizational data is used, define retention and deletion for reque
 ## 14. Security and Operations
 
 - Use least-privilege runtime access; do not grant runtime DDL privileges to run migrations.
-- Flyway remains an unbound Maven plugin with plugin-only modules and dependencies. Its configured filesystem location is `src/main/resources/db/migration`; V1 is `V1__create_identity_foundation.sql`.
+- Flyway remains an unbound Maven plugin with plugin-only modules and dependencies. Its configured filesystem location is `src/main/resources/db/migration`; V1–V6 are present but unapplied.
 - Migration application must use a separately authorized process and identity. No credentials, account changes, or grants are established by this architecture.
 - Preserve `ddl-auto: none`; normal application startup must not create or alter schema.
 - Do not store authentication secrets or provider credentials in database content or tracked files.
@@ -160,7 +160,7 @@ Before real organizational data is used, define retention and deletion for reque
 
 ## 15. Implementation Status and Next Work
 
-The identity foundation has already been implemented; do not repeat it or create a second V1. The next logical entities, if approved for implementation, begin with RBAC and support/authorization foundations that depend on the existing membership model, followed by knowledge and citation relations, versioned agent configuration/runs, and governed simulated actions. Optional feedback/evaluation remain separate and optional.
+Identity, tenant RBAC, support request/message, knowledge, agent run/config/event, approval, simulated-tool, and selected audit persistence are implemented in application code and represented by V1–V6. None has been applied to MariaDB. V5 seeds only the global IT-support definition and the `agents:configure` permission catalog entry; V6 seeds one global simulator and permission catalog entries but no tenant policy, roles, or grants. Support/knowledge audit hooks and tenant audit reads exist; membership/RBAC mutation audit has no corresponding API path, and platform audit reads are unavailable. Governance, test, build, and MariaDB verification remain pending. Optional feedback/evaluation remain separate and optional.
 
 Before adding each new persistence slice, define its physical mapping and migration, preserve composite tenant keys and actor scope, and test cross-tenant, lifecycle, concurrency, and failure behavior against an isolated MariaDB 10.11.16 target. Do not use the development XAMPP database for integration testing. This is sequencing guidance, not authorization to apply DDL.
 
@@ -168,12 +168,12 @@ Before adding each new persistence slice, define its physical mapping and migrat
 
 - Identity recovery, provider migration, membership invitation/recovery, attribution, and audit procedures.
 - Permission-code vocabulary, role mappings, administration, and enforcement of unique live grant episodes.
-- Knowledge visibility/grant semantics, curator capability, revocation freshness, and retrieval technology.
-- Request/workflow state graphs, sync/async behavior, idempotency, and error/unknown outcomes.
+- Long-term retrieval technology and vector/embedding selection; knowledge audit evidence and consolidated revocation tests remain open.
+- Governance approval for the 15-minute expiry default, self-approval policy, invalidation, proposal fingerprint/canonicalization, idempotency retention, and tool enablement.
 - Catalog governance and exact agent/tool version lifecycle.
 - Approval expiry, self-approval, proposal fingerprint/canonicalization, policy invalidation, retry, and recovery.
 - Audit service-key governance, retention, access, and any separate writer/reader or append-only database privilege design.
-- Physical schemas and indexes beyond V1; MariaDB integration evidence for V1; current server version/page size/SQL modes.
+- MariaDB integration evidence for V1–V6; current server version/page size/SQL modes; physical tool/approval/audit mappings.
 - Data retention, archival, deletion, backup/restore, migration operations, encryption, key management, and production controls.
 - Whether and how to enable optional feedback or evaluation.
 

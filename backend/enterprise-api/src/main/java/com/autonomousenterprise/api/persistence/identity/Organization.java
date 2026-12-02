@@ -54,8 +54,12 @@ public class Organization extends AuditedUuidEntity {
 	}
 
 	public OrganizationKey getOrganizationKey() {
-		return OrganizationKey.fromBytes(organizationKeyBytes.clone());
-	}
+    if (organizationKeyBytes == null) {
+        throw new IllegalStateException("Organization key is not initialized.");
+    }
+
+    return OrganizationKey.fromBytes(organizationKeyBytes.clone());
+}
 
 	public String getDisplayName() {
 		return displayName;
@@ -67,10 +71,11 @@ public class Organization extends AuditedUuidEntity {
 
 	public void transitionTo(OrganizationStatus target) {
 		Objects.requireNonNull(target, "Target status is required.");
-		boolean allowed = (status == OrganizationStatus.ACTIVE
-				&& (target == OrganizationStatus.SUSPENDED || target == OrganizationStatus.CLOSED))
-				|| (status == OrganizationStatus.SUSPENDED
-						&& (target == OrganizationStatus.ACTIVE || target == OrganizationStatus.CLOSED));
+		boolean allowed = switch (status) {
+			case ACTIVE -> target == OrganizationStatus.SUSPENDED || target == OrganizationStatus.CLOSED;
+			case SUSPENDED -> target == OrganizationStatus.ACTIVE || target == OrganizationStatus.CLOSED;
+			case CLOSED -> false;
+		};
 		if (!allowed) {
 			throw new IllegalStateException("Organization status transition is not permitted.");
 		}

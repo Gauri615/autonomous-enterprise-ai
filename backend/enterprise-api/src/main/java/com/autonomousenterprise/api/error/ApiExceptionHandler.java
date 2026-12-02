@@ -1,5 +1,13 @@
 package com.autonomousenterprise.api.error;
 
+import com.autonomousenterprise.api.ai.AiServiceException;
+import com.autonomousenterprise.api.correlation.CorrelationIdFilter;
+import com.autonomousenterprise.api.persistence.support.InvalidSupportRequestRequestException;
+import com.autonomousenterprise.api.persistence.support.SupportRequestConflictException;
+import com.autonomousenterprise.api.persistence.support.SupportRequestNotFoundException;
+import com.autonomousenterprise.api.security.OrganizationAccessDeniedException;
+import com.autonomousenterprise.api.security.OrganizationContextRequiredException;
+import com.autonomousenterprise.api.security.OrganizationMembershipNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -12,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -23,6 +32,7 @@ import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -34,9 +44,18 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class ApiExceptionHandler {
 
 	private static final Logger logger = LoggerFactory.getLogger(ApiExceptionHandler.class);
-	private static final String CORRELATION_ID_MDC_KEY = "correlationId";
 	private static final String TRACE_ID_MDC_KEY = "traceId";
-	private static final int MAX_CORRELATION_ID_LENGTH = 128;
+
+	@ExceptionHandler(AiServiceException.class)
+	public ResponseEntity<ApiErrorResponse> handleAiServiceException(
+			AiServiceException exception, HttpServletRequest request) {
+		return response(
+				exception.status(),
+				exception.errorCode(),
+				exception.safeMessage(),
+				request,
+				List.of());
+	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
 	public ResponseEntity<ApiErrorResponse> handleMethodArgumentNotValid(
@@ -84,6 +103,34 @@ public class ApiExceptionHandler {
 				"A required request parameter is missing.", request, List.of());
 	}
 
+	@ExceptionHandler(MissingRequestHeaderException.class)
+	public ResponseEntity<ApiErrorResponse> handleMissingRequestHeader(
+			MissingRequestHeaderException exception, HttpServletRequest request) {
+		return response(HttpStatus.BAD_REQUEST, "MISSING_REQUEST_HEADER",
+				"A required request header is missing.", request, List.of());
+	}
+
+	@ExceptionHandler(InvalidSupportRequestRequestException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidSupportRequest(
+			InvalidSupportRequestRequestException exception, HttpServletRequest request) {
+		return response(HttpStatus.BAD_REQUEST, "INVALID_SUPPORT_REQUEST",
+				"The support request input is invalid.", request, List.of());
+	}
+
+	@ExceptionHandler(SupportRequestNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleSupportRequestNotFound(
+			SupportRequestNotFoundException exception, HttpServletRequest request) {
+		return response(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
+				"The requested resource was not found.", request, List.of());
+	}
+
+	@ExceptionHandler({ SupportRequestConflictException.class, OptimisticLockingFailureException.class })
+	public ResponseEntity<ApiErrorResponse> handleSupportRequestConflict(
+			RuntimeException exception, HttpServletRequest request) {
+		return response(HttpStatus.CONFLICT, "SUPPORT_REQUEST_CONFLICT",
+				"The support request could not be changed from its current state.", request, List.of());
+	}
+
 	@ExceptionHandler(TypeMismatchException.class)
 	public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
 			TypeMismatchException exception, HttpServletRequest request) {
@@ -103,6 +150,28 @@ public class ApiExceptionHandler {
 			NoResourceFoundException exception, HttpServletRequest request) {
 		return response(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
 				"The requested resource was not found.", request, List.of());
+	}
+
+	@ExceptionHandler(OrganizationMembershipNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleOrganizationMembershipNotFound(
+			OrganizationMembershipNotFoundException exception, HttpServletRequest request) {
+		return response(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
+				"The requested resource was not found.", request, List.of());
+	}
+
+	@ExceptionHandler(OrganizationContextRequiredException.class)
+	public ResponseEntity<ApiErrorResponse> handleOrganizationContextRequired(
+			OrganizationContextRequiredException exception, HttpServletRequest request) {
+		return response(HttpStatus.CONFLICT, "ORGANIZATION_CONTEXT_REQUIRED",
+				"Select an active organization membership before accessing organization resources.",
+				request, List.of());
+	}
+
+	@ExceptionHandler(OrganizationAccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleOrganizationAccessDenied(
+			OrganizationAccessDeniedException exception, HttpServletRequest request) {
+		return response(HttpStatus.FORBIDDEN, "ORGANIZATION_ACCESS_DENIED",
+				"The request is not permitted for this organization.", request, List.of());
 	}
 
 	@ExceptionHandler(ResponseStatusException.class)
@@ -206,7 +275,7 @@ public class ApiExceptionHandler {
 	}
 
 	private String correlationId() {
-		String value = MDC.get(CORRELATION_ID_MDC_KEY);
+		String value = MDC.get(CorrelationIdFilter.MDC_KEY);
 		if (value == null || value.isBlank()) {
 			value = MDC.get(TRACE_ID_MDC_KEY);
 		}
@@ -214,8 +283,8 @@ public class ApiExceptionHandler {
 			return null;
 		}
 
-		StringBuilder sanitized = new StringBuilder(Math.min(value.length(), MAX_CORRELATION_ID_LENGTH));
-		for (int index = 0; index < value.length() && sanitized.length() < MAX_CORRELATION_ID_LENGTH; index++) {
+		StringBuilder sanitized = new StringBuilder(Math.min(value.length(), CorrelationIdFilter.MAX_ID_LENGTH));
+		for (int index = 0; index < value.length() && sanitized.length() < CorrelationIdFilter.MAX_ID_LENGTH; index++) {
 			char character = value.charAt(index);
 			if (Character.isLetterOrDigit(character) || character == '-' || character == '_' || character == '.' || character == ':') {
 				sanitized.append(character);

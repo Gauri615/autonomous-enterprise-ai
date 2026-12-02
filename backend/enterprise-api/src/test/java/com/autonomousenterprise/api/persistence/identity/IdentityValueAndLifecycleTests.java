@@ -1,3 +1,4 @@
+
 package com.autonomousenterprise.api.persistence.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -72,11 +73,17 @@ class IdentityValueAndLifecycleTests {
 
 		OrganizationMembership membership = new OrganizationMembership(
 				organization, principal, Instant.parse("2026-01-01T00:00:00Z"));
-		membership.transitionTo(OrganizationMembershipStatus.ACTIVE, Instant.parse("2026-01-01T00:01:00Z"));
+
+		Instant activatedAt = Instant.parse("2026-01-01T00:01:00Z");
+		membership.transitionTo(OrganizationMembershipStatus.ACTIVE, activatedAt);
+		assertThat(membership.getActivatedAt()).isEqualTo(activatedAt);
+
 		membership.transitionTo(OrganizationMembershipStatus.SUSPENDED, Instant.parse("2026-01-01T00:02:00Z"));
 		membership.transitionTo(OrganizationMembershipStatus.ACTIVE, Instant.parse("2026-01-01T00:03:00Z"));
 		membership.transitionTo(OrganizationMembershipStatus.REVOKED, Instant.parse("2026-01-01T00:04:00Z"));
+
 		assertThat(membership.getRevokedAt()).isEqualTo(Instant.parse("2026-01-01T00:04:00Z"));
+
 		assertThatIllegalStateException().isThrownBy(
 				() -> membership.transitionTo(OrganizationMembershipStatus.ACTIVE, Instant.now()));
 		assertThatIllegalStateException().isThrownBy(
@@ -89,10 +96,12 @@ class IdentityValueAndLifecycleTests {
 				new ExternalSubject("subject"),
 				Instant.parse("2026-01-01T00:00:00Z"),
 				Instant.parse("2026-01-01T00:00:01Z"));
+
 		externalIdentity.unlink(Instant.parse("2026-01-01T00:01:00Z"));
 		externalIdentity.relink(
 				Instant.parse("2026-01-01T00:02:00Z"),
 				Instant.parse("2026-01-01T00:02:01Z"));
+
 		assertThat(externalIdentity.isLinked()).isTrue();
 		assertThatIllegalStateException().isThrownBy(
 				() -> externalIdentity.relink(Instant.now(), Instant.now()));

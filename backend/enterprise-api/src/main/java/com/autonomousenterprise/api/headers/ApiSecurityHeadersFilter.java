@@ -1,17 +1,20 @@
 package com.autonomousenterprise.api.headers;
 
+import com.autonomousenterprise.api.util.ApiPathMatcher;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 2)
 public class ApiSecurityHeadersFilter extends OncePerRequestFilter {
 
-	private static final String API_PATH = "/api";
 	private static final String CONTENT_TYPE_OPTIONS_HEADER = "X-Content-Type-Options";
 	private static final String FRAME_OPTIONS_HEADER = "X-Frame-Options";
 	private static final String REFERRER_POLICY_HEADER = "Referrer-Policy";
@@ -22,7 +25,7 @@ public class ApiSecurityHeadersFilter extends OncePerRequestFilter {
 	protected void doFilterInternal(
 			HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
-		if (!isApiRequest(request)) {
+		if (!ApiPathMatcher.isApiRequest(request)) {
 			filterChain.doFilter(request, response);
 			return;
 		}
@@ -36,12 +39,6 @@ public class ApiSecurityHeadersFilter extends OncePerRequestFilter {
 				setSecurityHeaders(response);
 			}
 		}
-	}
-
-	private boolean isApiRequest(HttpServletRequest request) {
-		String contextPath = request.getContextPath();
-		String requestPath = request.getRequestURI().substring(contextPath.length());
-		return requestPath.equals(API_PATH) || requestPath.startsWith(API_PATH + "/");
 	}
 
 	private void setSecurityHeaders(HttpServletResponse response) {

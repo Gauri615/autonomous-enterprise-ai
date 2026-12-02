@@ -112,14 +112,15 @@ public class OrganizationMembership extends AuditedUuidEntity {
 	public void transitionTo(OrganizationMembershipStatus target, Instant at) {
 		Objects.requireNonNull(target, "Target status is required.");
 		Objects.requireNonNull(at, "Transition time is required.");
-		boolean allowed = (status == OrganizationMembershipStatus.PENDING
-				&& target == OrganizationMembershipStatus.ACTIVE)
-				|| (status == OrganizationMembershipStatus.PENDING
-						&& target == OrganizationMembershipStatus.REVOKED)
-				|| (status == OrganizationMembershipStatus.ACTIVE
-						&& (target == OrganizationMembershipStatus.SUSPENDED || target == OrganizationMembershipStatus.REVOKED))
-				|| (status == OrganizationMembershipStatus.SUSPENDED
-						&& (target == OrganizationMembershipStatus.ACTIVE || target == OrganizationMembershipStatus.REVOKED));
+		boolean allowed = switch (status) {
+			case PENDING -> target == OrganizationMembershipStatus.ACTIVE
+					|| target == OrganizationMembershipStatus.REVOKED;
+			case ACTIVE -> target == OrganizationMembershipStatus.SUSPENDED
+					|| target == OrganizationMembershipStatus.REVOKED;
+			case SUSPENDED -> target == OrganizationMembershipStatus.ACTIVE
+					|| target == OrganizationMembershipStatus.REVOKED;
+			case REVOKED -> false;
+		};
 		if (!allowed || (invitedAt != null && at.isBefore(invitedAt))) {
 			throw new IllegalStateException("Organization membership status transition is not permitted.");
 		}

@@ -8,7 +8,7 @@
 
 ## Context
 
-The approved MVP excludes live enterprise mutations and requires a small allow-list of simulated actions. The architecture assigns invocation to Spring Boot only after deterministic validation, authorized human approval, and execution-time revalidation. The exact tool catalog, schemas, effects, ownership, and approval expiry remain unresolved under High readiness gate AR-H-02.
+The approved MVP excludes live enterprise mutations and requires a small allow-list of simulated actions. The architecture assigns invocation to Spring Boot only after deterministic validation, authorized human approval, and execution-time revalidation. Java code and proposed V6 now contain one global `simulate.support-diagnostic` v1 definition with a strict schema, one organization policy revision model, approval-bound execution persistence, replay guards, and a synchronous fixed-response simulator. The exact catalog governance, enablement owner, and approval expiry remain unresolved under High readiness gate AR-H-02; no tenant policy or role/grant is seeded, and no external action is possible.
 
 ## Problem Statement
 
@@ -24,7 +24,7 @@ The MVP boundary is that any enabled tool effect is simulated only:
 - Execution must have a finite timeout, duplicate-safe behavior, persisted outcome, and required audit record before a confirmed-success response.
 - No live enterprise connector, production credential, arbitrary shell/database/network operation, or real system mutation is in MVP.
 
-**This ADR remains Proposed** because the exact allow-list, schemas/effects, validity period, governance owner, and enablement evidence have not been approved. Until AR-H-02 is closed and verified, action execution remains disabled.
+**This ADR remains Proposed** because the implemented single-tool allow-list and schema/effect, 15-minute code expiry default, governance owner, and enablement evidence have not been approved or verified. Until AR-H-02 is closed and verified, action execution remains disabled.
 
 ## Alternatives Considered
 
@@ -49,7 +49,7 @@ Simulation preserves a demonstrable proposal/approval/execution lifecycle while 
 - Do not treat an AI proposal, policy eligibility-to-review result, or approval alone as execution authority.
 - Enforce deterministic server-side organization, actor, action, schema, and current approval checks.
 - An ambiguous timeout must not be reported as success or blindly retried.
-- Simulation-only is an MVP constraint, not a claim that the execution control has been implemented or verified.
+- Simulation-only is an MVP constraint. The current simulator is implemented in code, but this is not evidence of tested or database-verified execution controls.
 - AR-H-02 remains open; AR-H-01 service identity and AR-H-03 operational/audit protections remain applicable gates for dependent exposure.
 
 ## Related Documents

@@ -19,7 +19,8 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 
 	public static final String HEADER_NAME = "X-Correlation-ID";
 	public static final String MDC_KEY = "correlationId";
-	private static final int MAX_ID_LENGTH = 128;
+	/** Maximum byte-length of a valid correlation ID, shared with sanitisation in error handling. */
+	public static final int MAX_ID_LENGTH = 128;
 	private static final Pattern VALID_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
 	@Override

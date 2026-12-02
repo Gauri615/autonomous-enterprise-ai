@@ -1,0 +1,9 @@
+services:
+  api:
+    secrets:
+      - source: oidc_client_secret
+        target: OIDC_CLIENT_SECRET
+
+secrets:
+  oidc_client_secret:
+    file: ${OIDC_CLIENT_SECRET_FILE:?Set OIDC_CLIENT_SECRET_FILE}

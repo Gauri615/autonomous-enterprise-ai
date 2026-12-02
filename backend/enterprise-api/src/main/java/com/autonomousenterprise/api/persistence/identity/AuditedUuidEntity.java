@@ -40,6 +40,6 @@ public abstract class AuditedUuidEntity {
 
 	@PreRemove
 	protected void rejectHardDelete() {
-		throw new IllegalStateException("Hard deletion is not permitted for identity foundation records.");
+		throw new IllegalStateException("Hard deletion is not permitted for audited lifecycle records.");
 	}
 }

@@ -19,7 +19,7 @@ The project needs a consistent technology baseline to guide architecture and imp
 Record the following stack as the project baseline:
 
 - **Frontend:** React, TypeScript, Tailwind CSS, Axios; Recharts only if a lightweight prototype metrics presentation is included.
-- **Business backend:** Java 21+ and Spring Boot, with Spring Security, Spring Data JPA/Hibernate, and Maven.
+- **Business backend:** Java 25 and Spring Boot 4.1.2, with Spring Security, Spring Data JPA/Hibernate, and Maven.
 - **AI processing:** Python and FastAPI.
 - **Agent orchestration:** LangGraph.
 - **Persistence:** MariaDB 10.11.16 as the primary relational store. The local database environment is XAMPP and the management interface is phpMyAdmin.
@@ -28,13 +28,13 @@ Record the following stack as the project baseline:
 - **Testing:** JUnit, Pytest, Vitest, and Playwright at their relevant service boundaries.
 - **Optional/deferred:** Redis only if justified by measured need; Docker/containerization in a later phase, not a local MVP prerequisite.
 
-The LLM provider remains undecided between the options documented by the project. JWT is an initial authentication direction only; authentication/session design remains unresolved. No additional database, broker, gateway, service mesh, or microservice is selected by this ADR.
+An optional OpenAI provider adapter is implemented, but remains disabled by default; deployment provider/data-handling approval is still open. Browser authentication is implemented as provider-agnostic OIDC with server-side sessions; provider deployment details remain configuration. No additional database, broker, gateway, service mesh, or microservice is selected by this ADR.
 
 ## Alternatives Considered
 
 - Replace one or more agreed framework, language, or database choices with a different stack: not selected; the documents establish the current stack as the agreed baseline.
 - Make Redis or Docker mandatory for initial MVP development: not selected; the documents explicitly make Redis optional and containerization later.
-- Select a vector retrieval product or finalize JWT mechanics as part of this stack record: not selected; vector options and authentication details remain open.
+- Select a vector retrieval product or approve real-data use with an external LLM provider as part of this stack record: not selected; vector options and provider data-handling approval remain open.
 
 ## Rationale
 
